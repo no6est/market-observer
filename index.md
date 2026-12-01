@@ -6,6 +6,9 @@ title: Report Index
 
 [Report Reading Guide](https://github.com/no6est/market-observer/blob/main/docs/REPORT_READING_GUIDE.md) | [Design Docs](https://github.com/no6est/market-observer/tree/main/docs) | [Repository](https://github.com/no6est/market-observer)
 
+## 2026-12-02
+- [Monthly](2026-12-02_monthly.md)
+
 ## 2026-12-01
 - [Structural](2026-12-01_structural.md)
 
