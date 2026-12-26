@@ -8,6 +8,7 @@ title: Report Index
 
 ## 2026-12-26
 - [Structural](2026-12-26_structural.md)
+- [Weekly](2026-12-26_weekly.md)
 
 ## 2026-12-25
 - [Structural](2026-12-25_structural.md)
