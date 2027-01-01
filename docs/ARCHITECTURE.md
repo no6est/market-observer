@@ -103,19 +103,44 @@ app/
     └── http_client.py       # HTTP ユーティリティ
 
 scripts/
-└── backfill_daily.py        # 過去日付バックフィル
+├── backfill_daily.py        # 過去日付バックフィル
+└── db_snapshot.py           # DB の世代を R2 から取得・R2 へ保存
 
 tests/                       # 525テスト
 configs/
 └── config.yaml              # 全設定
 reports/                     # 生成レポート出力先
 data/
-└── market_obs.db            # SQLite DB (.gitignore)
+└── market_obs.db            # SQLite DB (.gitignore、正本は R2 の最新世代)
 ```
 
 ---
 
 ## 3. データベース設計
+
+### 保存先と世代
+
+DB の正本は、Cloudflare R2 の非公開バケット `market-observer-db` にある。定期実行のたびに新しい世代を追加し、上書きはしない。
+
+| 場所 | 内容 | 保持 |
+|------|------|------|
+| `daily/<UTC日時>.db.gz` | 実行ごとの世代 | 90日間は削除・上書き不可(バケットロック) |
+| `monthly/<年-月>.db.gz` | その月の最初の世代 | 無期限に削除・上書き不可 |
+
+`scripts/db_snapshot.py` が取得と保存を行う。次の場合は止まり、新しい世代を作らない。
+
+- 取得できない、展開できない、`PRAGMA integrity_check` に通らない
+- 取得した世代の行数が、保存時の記録と違う
+- 価格(終値あり)・記事・投稿のどれかが、0件または実行前より少ない
+- 実行中に、別の実行が新しい世代を保存した
+
+DB は Actions の artifact に置かない。公開リポジトリでは他人も取得できるため。
+
+**復旧の手順**: Cloudflare の画面で戻したい世代のキーを確かめ、Actions の Pipeline を手動で実行し、`db_key` にそのキーを入れる。その世代から処理をやり直し、結果が最新の世代になる。壊れた世代を消す必要はない。
+
+**接続の確認**: 鍵を替えたときなどは、Pipeline の `check-r2` を実行する。小さな試験ファイルで、書き込み、読み取り、上書きの拒否、削除、`daily/` のロックを確かめる。DB には触れない。
+
+移行中は `mirror-release` ジョブが、GitHub Release の `db-snapshot` にも複製する。
 
 ### テーブル一覧
 
