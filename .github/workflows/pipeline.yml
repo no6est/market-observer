@@ -15,9 +15,22 @@ on:
           - weekly
           - monthly
           - backfill-prices
+          - check-r2
+          - seed-r2
+      db_key:
+        description: "DB generation to start from, e.g. daily/2027-01-02T021500Z.db.gz (empty = newest)"
+        type: string
+        default: ""
 
 permissions:
-  contents: write
+  contents: read
+
+# Every run reads the newest DB generation and adds the next one, so runs must
+# not overlap. Waiting runs are kept instead of being replaced.
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+  queue: max
 
 env:
   PIPELINE: >-
@@ -26,15 +39,57 @@ env:
     || (github.event.schedule == '0 0 * * 6' && 'weekly')
     || (github.event.schedule == '0 1 1 * *' && 'monthly')
     || 'daily' }}
+  R2_BUCKET: market-observer-db
 
 jobs:
+  # Try the R2 keys, permissions and lock with small test files. Never touches
+  # the DB; also useful after replacing the keys.
+  check:
+    if: github.event.inputs.pipeline == 'check-r2'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check R2 access
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_DEFAULT_REGION: auto
+        run: /usr/bin/python3 -I scripts/db_snapshot.py check
+
+  # One-time migration: copy the DB from the GitHub release to the empty bucket.
+  seed:
+    if: github.event.inputs.pipeline == 'seed-r2'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Copy release DB to R2
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_DEFAULT_REGION: auto
+        run: |
+          gh release download db-snapshot --pattern market_obs.db --dir data/
+          /usr/bin/python3 -I scripts/db_snapshot.py seed --db data/market_obs.db
+
   run:
+    if: github.event.inputs.pipeline != 'seed-r2' && github.event.inputs.pipeline != 'check-r2'
     runs-on: ubuntu-latest
     outputs:
       pipeline: ${{ env.PIPELINE }}
       report_date: ${{ env.REPORT_DATE }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -47,11 +102,16 @@ jobs:
       - name: Prepare directories
         run: mkdir -p data reports
 
-      - name: Download DB from release
+      # The R2 keys are given only to the restore and save steps, which use the
+      # system Python instead of the one holding third-party packages.
+      - name: Restore DB from R2
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release download db-snapshot --pattern market_obs.db --dir data/ || true
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_DEFAULT_REGION: auto
+          DB_KEY: ${{ github.event.inputs.db_key }}
+        run: /usr/bin/python3 -I scripts/db_snapshot.py restore --db data/market_obs.db --key "$DB_KEY"
 
       # Use the JST calendar date. Schedules fire at JST 07:00-10:00, so GitHub's
       # scheduling delays (often 1-3h) never move the date. With the UTC date, a
@@ -75,21 +135,13 @@ jobs:
             python -m app backfill-prices --period 2y
           fi
 
-      - name: Ensure release exists
+      - name: Save DB to R2
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # A transient "release not found" followed by "tag already exists" on
-        # create used to fail the job (2026-07-16). Re-check after a failed create.
-        run: |
-          gh release view db-snapshot >/dev/null 2>&1 || \
-            gh release create db-snapshot --title "DB Snapshot" --notes "Auto-managed SQLite snapshot" || \
-            { sleep 5; gh release view db-snapshot >/dev/null; }
-
-      - name: Upload DB to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload db-snapshot data/market_obs.db --clobber
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_DEFAULT_REGION: auto
+        run: /usr/bin/python3 -I scripts/db_snapshot.py save --db data/market_obs.db
 
       - name: Collect report files
         run: |
@@ -114,9 +166,34 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
+  # Temporary during the move to R2: also keep the release asset up to date.
+  # Remove this job together with the release once R2 has proven itself.
+  mirror-release:
+    needs: run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Copy newest R2 generation to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_DEFAULT_REGION: auto
+        run: |
+          /usr/bin/python3 -I scripts/db_snapshot.py restore --db data/market_obs.db
+          gh release upload db-snapshot data/market_obs.db --clobber
+
   deploy:
     needs: run
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     # backfill-prices produces no report, so there is nothing to deploy
     if: success() && needs.run.outputs.pipeline != 'backfill-prices'
     steps:
