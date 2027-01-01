@@ -229,19 +229,13 @@
 ### {{ loop.index }}. {{ h.hypothesis }}
 - **確信度**: {{ "%.0f"|format(h.confidence * 100) if h.confidence is defined else "N/A" }}%
 - **状況**: {{ h.context | default("N/A") }}
-{% if h.evidence_titles | default([]) -%}
-- **関連する記事・投稿**:
-{% for title in h.evidence_titles -%}
-  - {{ title }}
-{% endfor -%}
-{% endif -%}
-- **根拠URL**:
-{% for url in h.evidence | default([]) -%}
-  - [{{ url }}]({{ url }})
-{% endfor -%}
-{% if not h.evidence | default([]) -%}
+- **社名を含む記事・投稿**（番号は本文の出典。本文にない番号は、動きと無関係の可能性あり）:
+{% for s in h.sources | default([]) %}
+  - \[{{ loop.index }}\] [{{ s.title | replace("[", "(") | replace("]", ")") }}]({{ s.url }})（{{ s.source }}）
+{%- endfor %}
+{%- if not h.sources | default([]) %}
   - なし
-{% endif -%}
+{%- endif %}
 - **反論・留意点**:
 {% for cp in h.counterpoints | default([]) -%}
   - {{ cp }}

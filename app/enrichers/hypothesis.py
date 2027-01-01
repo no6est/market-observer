@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
+from app.enrichers.ticker_aliases import TICKER_ALIASES
 from app.enrichers.ticker_aliases import find_related_content as _find_related_content
 
 logger = logging.getLogger(__name__)
@@ -50,11 +52,33 @@ def _compute_confidence(
     return round(min(base + evidence_bonus + source_diversity, 1.0), 2)
 
 
+def _plain_text(text: str | None, limit: int = 350) -> str:
+    """Strip markup and line breaks from collected text."""
+    return " ".join(re.sub(r"<[^>]+>", " ", text or "").split())[:limit]
+
+
+def _build_sources(
+    articles: list[dict[str, Any]], posts: list[dict[str, Any]]
+) -> list[dict[str, str]]:
+    """List matched content in the order that [n] citations refer to."""
+    return [
+        {
+            "source": item.get("source", ""),
+            "title": _plain_text(item.get("title")) or "無題",
+            "url": item["url"],
+            "summary": _plain_text(item.get("summary") or item.get("body")),
+        }
+        for item in articles[:5] + posts[:5]
+        if item.get("url")
+    ]
+
+
 def generate_hypotheses(
     anomalies: list[dict[str, Any]],
     articles: list[dict[str, Any]],
     posts: list[dict[str, Any]],
     gemini_client: Any | None = None,
+    db: Any | None = None,
 ) -> list[dict[str, Any]]:
     """Generate explanatory hypotheses for detected anomalies.
 
@@ -67,10 +91,11 @@ def generate_hypotheses(
         articles: Recent articles from the database.
         posts: Recent community posts from the database.
         gemini_client: Optional GeminiClient for LLM-enhanced hypothesis text.
+        db: Optional Database; recent prices are given to the LLM from it.
 
     Returns:
-        List of hypothesis dicts with: hypothesis, evidence, confidence,
-        counterpoints.
+        List of hypothesis dicts with: hypothesis, sources, evidence,
+        confidence, counterpoints. ``[n]`` in a hypothesis is the n-th source.
     """
     hypotheses: list[dict[str, Any]] = []
 
@@ -86,13 +111,8 @@ def generate_hypotheses(
 
         matched_articles, matched_posts = _find_related_content(ticker, articles, posts)
 
-        # Build evidence list (URLs)
-        evidence: list[str] = []
-        for a in matched_articles[:5]:
-            evidence.append(a.get("url", ""))
-        for p in matched_posts[:5]:
-            evidence.append(p.get("url", ""))
-        evidence = [e for e in evidence if e]
+        sources = _build_sources(matched_articles, matched_posts)
+        evidence = [s["url"] for s in sources]
 
         # Summarize evidence for the template
         evidence_titles = []
@@ -127,8 +147,10 @@ def generate_hypotheses(
         # Attempt LLM enhancement if gemini_client is available
         if gemini_client is not None:
             try:
-                enhanced = gemini_client.enhance_hypothesis_ja(
-                    hypothesis_text, evidence_titles
+                prices = db.get_price_history(ticker, days=14)[-6:] if db else []
+                enhanced = gemini_client.explain_anomaly_ja(
+                    ticker, TICKER_ALIASES.get(ticker, [ticker])[0],
+                    hypothesis_text, prices, sources,
                 )
                 if enhanced:
                     hypothesis_text = enhanced
@@ -167,6 +189,7 @@ def generate_hypotheses(
             "signal_type": signal_type,
             "hypothesis": hypothesis_text,
             "context": context,
+            "sources": sources,
             "evidence": evidence,
             "evidence_titles": evidence_titles,
             "confidence": confidence,

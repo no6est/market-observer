@@ -109,7 +109,7 @@ database:
 
 gemini:
   enabled: true
-  model: gemini-3-flash-preview
+  model: gemini-helium
   # api_key: set via GEMINI_API_KEY env var or uncomment below
   # api_key: "your-api-key-here"
 
