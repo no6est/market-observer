@@ -10,26 +10,12 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.enrichers.evidence_scorer import _TIER1_DOMAINS, _TIER2_DOMAINS
+from app.enrichers.evidence_scorer import is_tier1, is_tier2
 
 logger = logging.getLogger(__name__)
 
 # Community source identifiers
 _SNS_SOURCES = frozenset({"reddit", "hackernews"})
-
-
-def _is_tier1(article: dict[str, Any]) -> bool:
-    """Check if article is from a Tier1 source."""
-    source = (article.get("source") or "").lower()
-    url = (article.get("url") or "").lower()
-    return any(domain in source or domain in url for domain in _TIER1_DOMAINS)
-
-
-def _is_tier2(article: dict[str, Any]) -> bool:
-    """Check if article is from a Tier2 source."""
-    source = (article.get("source") or "").lower()
-    url = (article.get("url") or "").lower()
-    return any(domain in source or domain in url for domain in _TIER2_DOMAINS)
 
 
 def compute_media_tier_distribution(
@@ -59,9 +45,9 @@ def compute_media_tier_distribution(
     tier1_count = 0
     tier2_count = 0
     for a in articles:
-        if _is_tier1(a):
+        if is_tier1(a):
             tier1_count += 1
-        elif _is_tier2(a):
+        elif is_tier2(a):
             tier2_count += 1
 
     sns_count = len(posts)

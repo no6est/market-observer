@@ -258,7 +258,7 @@ class TestWatchTickerFollowup:
         assert msft_followup and msft_followup[0]["outcome"] == "収束"
 
     def test_reorganization(self) -> None:
-        """Ticker disappears from current period → 再編連鎖."""
+        """Ticker disappears from current period → 今月は検出なし."""
         prev = [
             {"ticker": "XOM", "date": f"2026-01-{d:02d}", "spp": 0.6}
             for d in range(1, 21)
@@ -276,7 +276,7 @@ class TestWatchTickerFollowup:
         result = compute_watch_ticker_followup(db, days=30, reference_date="2026-02-15")
         assert result["available"] is True
         xom_followup = [f for f in result["followups"] if f["ticker"] == "XOM"]
-        assert xom_followup and xom_followup[0]["outcome"] == "再編連鎖"
+        assert xom_followup and xom_followup[0]["outcome"] == "今月は検出なし"
 
     def test_no_previous_data(self) -> None:
         """No previous watch tickers → unavailable."""

@@ -9,8 +9,8 @@ from app.enrichers.evidence_scorer import (
     _compute_market_evidence,
     _compute_media_evidence,
     _compute_official_evidence,
-    _is_tier1,
-    _is_tier2,
+    is_tier1,
+    is_tier2,
 )
 
 
@@ -96,20 +96,20 @@ class TestComputeOfficialEvidence:
 
 class TestSourceClassification:
     def test_tier1_by_source(self) -> None:
-        assert _is_tier1({"source": "Reuters", "url": ""})
-        assert _is_tier1({"source": "Bloomberg", "url": ""})
+        assert is_tier1({"source": "Reuters", "url": ""})
+        assert is_tier1({"source": "Bloomberg", "url": ""})
 
     def test_tier1_by_url(self) -> None:
-        assert _is_tier1({"source": "", "url": "https://www.reuters.com/article/x"})
+        assert is_tier1({"source": "", "url": "https://www.reuters.com/article/x"})
 
     def test_tier2_sources(self) -> None:
-        assert _is_tier2({"source": "TechCrunch", "url": ""})
-        assert _is_tier2({"source": "ArsTechnica", "url": ""})
+        assert is_tier2({"source": "TechCrunch", "url": ""})
+        assert is_tier2({"source": "ArsTechnica", "url": ""})
 
     def test_not_tier1_or_tier2(self) -> None:
         article = {"source": "RandomBlog", "url": "https://random.blog/post"}
-        assert not _is_tier1(article)
-        assert not _is_tier2(article)
+        assert not is_tier1(article)
+        assert not is_tier2(article)
 
 
 class TestComputeEvidenceScore:

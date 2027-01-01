@@ -7,21 +7,23 @@ an event is by market data, media coverage, and official sources.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
 # --- Source tier classification ---
 # Tier1: Major wire services, financial press, regulatory bodies
 _TIER1_DOMAINS = frozenset({
-    "reuters", "bloomberg", "wsj", "nytimes", "ft",
-    "apnews", "bbc", "cnbc", "sec.gov",
+    "reuters.com", "bloomberg.com", "wsj.com", "nytimes.com", "ft.com",
+    "apnews.com", "bbc.com", "bbc.co.uk", "cnbc.com", "sec.gov",
 })
 
 # Tier2: Reputable specialized / tech media
 _TIER2_DOMAINS = frozenset({
-    "techcrunch", "arstechnica", "theverge", "wired",
-    "forbes", "neowin", "protocol", "semafor", "axios",
+    "techcrunch.com", "arstechnica.com", "theverge.com", "wired.com",
+    "forbes.com", "neowin.net", "protocol.com", "semafor.com", "axios.com",
 })
 
 # Keywords suggesting official announcements
@@ -35,6 +37,10 @@ _OFFICIAL_KEYWORDS = frozenset({
     "official", "press release",
     "partnership", "acquisition", "merger",
 })
+# Whole words only: "sec" must not match "security", nor "cto" "october".
+_OFFICIAL_PATTERN = re.compile(
+    r"\b(?:" + "|".join(re.escape(k) for k in sorted(_OFFICIAL_KEYWORDS)) + r")\b"
+)
 
 
 def compute_evidence_score(
@@ -102,9 +108,9 @@ def _compute_media_evidence(articles: list[dict[str, Any]]) -> float:
     tier1_count = 0
     tier2_count = 0
     for a in articles:
-        if _is_tier1(a):
+        if is_tier1(a):
             tier1_count += 1
-        elif _is_tier2(a):
+        elif is_tier2(a):
             tier2_count += 1
 
     score = tier1_count * 0.4 + tier2_count * 0.2
@@ -125,27 +131,35 @@ def _compute_official_evidence(
 
     official_hits = 0
     for text in all_texts:
-        if not text:
-            continue
-        for kw in _OFFICIAL_KEYWORDS:
-            if kw in text:
-                official_hits += 1
-                break  # one hit per text
+        if _OFFICIAL_PATTERN.search(text):
+            official_hits += 1
 
     if official_hits == 0:
         return 0.0
     return round(min(1.0, official_hits * 0.35), 3)
 
 
-def _is_tier1(article: dict[str, Any]) -> bool:
+def _is_from(article: dict[str, Any], domains: frozenset[str]) -> bool:
+    """Match the feed name or the URL host exactly, never a part of a word.
+
+    Substring matching used to rate any URL containing "ft" (Microsoft,
+    Minecraft, after) as the Financial Times.
+    """
+    source = (article.get("source") or "").lower()
+    if any(source in (domain, domain.split(".")[0]) for domain in domains):
+        return True
+    try:
+        host = urlsplit(article.get("url") or "").hostname or ""
+    except ValueError:
+        return False
+    return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
+def is_tier1(article: dict[str, Any]) -> bool:
     """Check if article is from a Tier1 source."""
-    source = (article.get("source") or "").lower()
-    url = (article.get("url") or "").lower()
-    return any(domain in source or domain in url for domain in _TIER1_DOMAINS)
+    return _is_from(article, _TIER1_DOMAINS)
 
 
-def _is_tier2(article: dict[str, Any]) -> bool:
+def is_tier2(article: dict[str, Any]) -> bool:
     """Check if article is from a Tier2 source."""
-    source = (article.get("source") or "").lower()
-    url = (article.get("url") or "").lower()
-    return any(domain in source or domain in url for domain in _TIER2_DOMAINS)
+    return _is_from(article, _TIER2_DOMAINS)

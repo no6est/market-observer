@@ -23,6 +23,8 @@ from collections import Counter
 from datetime import datetime, timedelta
 from typing import Any
 
+from app.enrichers.narrative_track import _strip_detector_summaries
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -183,8 +185,8 @@ def compute_reaction_lag(
             "delayed_rate": 0.0,
             "no_reaction_rate": 0.0,
             "total_events": 0,
-            "aligned_rate": 0.0,
-            "contrarian_rate": 0.0,
+            "aligned_rate": None,
+            "contrarian_rate": None,
         },
         "histogram_data": [(b, 0) for b in _HISTOGRAM_BUCKETS],
     }
@@ -327,11 +329,11 @@ def compute_reaction_lag(
         "total_events": total,
         "aligned_rate": (
             round(aligned_count / known_alignment, 3)
-            if known_alignment > 0 else 0.0
+            if known_alignment > 0 else None
         ),
         "contrarian_rate": (
             round(contrarian_count / known_alignment, 3)
-            if known_alignment > 0 else 0.0
+            if known_alignment > 0 else None
         ),
     }
 
@@ -538,7 +540,7 @@ def compute_watch_ticker_followup(
 
         # Determine outcome
         if ticker not in curr_tickers:
-            outcome = "再編連鎖"
+            outcome = "今月は検出なし"
         elif (
             curr_spp > prev_spp
             and (price_change_pct > 0 or narrative_share_change > 0)
@@ -556,13 +558,13 @@ def compute_watch_ticker_followup(
         ):
             outcome = "反転"
         else:
-            outcome = "仮説強化"
+            outcome = "判定できず"
 
         followups.append({
             "ticker": ticker,
             "prev_spp": round(prev_spp, 3),
             "curr_spp": round(curr_spp, 3),
-            "price_change_pct": round(price_change_pct, 2),
+            "price_change_pct": None if price_change is None else round(price_change, 2),
             "narrative_share_change": round(narrative_share_change, 3),
             "outcome": outcome,
         })
@@ -583,6 +585,9 @@ def compute_watch_ticker_followup(
 def _extract_bigrams(text: str) -> Counter:
     """Extract word bigrams from text (supports ASCII and CJK).
 
+    Detector templates are removed first: "件の言及（通常の" is shared by every
+    mention event and says nothing about a link between two categories.
+
     Args:
         text: Input text string.
 
@@ -593,7 +598,7 @@ def _extract_bigrams(text: str) -> Counter:
         return Counter()
     words = re.findall(
         r'[a-zA-Z]{2,}|[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]+',
-        text.lower(),
+        _strip_detector_summaries(text).lower(),
     )
     if len(words) < 2:
         return Counter()
