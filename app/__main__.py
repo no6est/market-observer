@@ -35,44 +35,129 @@ def _setup_logging(level: str) -> None:
 
 
 def _run_collectors(config):
-    """Run all collectors and return collected data."""
+    """Run all collectors and return collected data.
+
+    ``failures`` maps each source kind to {item: reason} for whatever could
+    not be fetched, so the daily report can show it.
+    """
+    from app.collectors.base import describe_error
     from app.collectors.price import create_price_collector
     from app.collectors.rss import collect_rss
     from app.collectors.community import collect_reddit, collect_hackernews
 
-    results = {"price_data": [], "articles": [], "posts": []}
+    failures = {"price": {}, "rss": {}, "reddit": {}, "hackernews": {}}
+    results = {"price_data": [], "articles": [], "posts": [], "failures": failures}
 
     with console.status("[bold green]価格データ収集中..."):
         try:
             collector = create_price_collector()
-            results["price_data"] = collector.collect(config.tickers, period="1mo")
-        except Exception:
+            results["price_data"] = collector.collect(
+                config.tickers, period="1mo", failures=failures["price"]
+            )
+        except Exception as exc:
             logger.exception("Price collection failed")
+            failures["price"].update(dict.fromkeys(config.tickers, describe_error(exc)))
 
     with console.status("[bold green]RSS記事収集中..."):
         try:
-            results["articles"] = collect_rss(config.rss_feeds)
-        except Exception:
+            results["articles"] = collect_rss(config.rss_feeds, failures=failures["rss"])
+        except Exception as exc:
             logger.exception("RSS collection failed")
+            failures["rss"]["全体"] = describe_error(exc)
 
     with console.status("[bold green]Reddit収集中..."):
         try:
             results["posts"].extend(
-                collect_reddit(config.reddit.subreddits, config.reddit.limit_per_sub)
+                collect_reddit(
+                    config.reddit.subreddits, config.reddit.limit_per_sub,
+                    failures=failures["reddit"],
+                )
             )
-        except Exception:
+        except Exception as exc:
             logger.exception("Reddit collection failed")
+            failures["reddit"]["全体"] = describe_error(exc)
 
     with console.status("[bold green]HackerNews収集中..."):
         try:
             if config.hackernews.enabled:
                 results["posts"].extend(
-                    collect_hackernews(config.hackernews.min_score, config.hackernews.limit)
+                    collect_hackernews(
+                        config.hackernews.min_score, config.hackernews.limit,
+                        failures=failures["hackernews"],
+                    )
                 )
-        except Exception:
+        except Exception as exc:
             logger.exception("HackerNews collection failed")
+            failures["hackernews"]["全体"] = describe_error(exc)
 
     return results
+
+
+def _price_gaps(config, collected, db) -> dict[str, str]:
+    """Return ticker -> reason for tickers lacking the latest close.
+
+    Covers tickers that returned nothing and tickers whose newest bar has no
+    close or is older than the other tickers' newest bar. The reason names the
+    date of the stored close that the analysis falls back to.
+    """
+    rows = collected["price_data"]
+    latest_bar = max((r["timestamp"][:10] for r in rows), default=None)
+    latest_close: dict[str, str] = {}
+    for r in rows:
+        if r["close"] is not None:
+            day = r["timestamp"][:10]
+            latest_close[r["ticker"]] = max(day, latest_close.get(r["ticker"], day))
+
+    gaps = {}
+    for ticker in config.tickers:
+        if ticker in latest_close and latest_close[ticker] == latest_bar:
+            continue
+        reason = collected["failures"]["price"].get(ticker) or f"{latest_bar}の終値が欠損"
+        stored = db.get_price_history(ticker, days=3650)
+        fallback = f"保存済みの{stored[-1]['timestamp'][:10]}まで使用" if stored else "保存済みの価格なし"
+        gaps[ticker] = f"{reason}、{fallback}"
+    return gaps
+
+
+def _build_collection_status(config, collected, db) -> list[dict]:
+    """Summarize per-source collection results for the daily report.
+
+    Call after the collected prices are stored, so fallback dates are correct.
+
+    Returns:
+        List of dicts with keys: source, status, ok, detail.
+    """
+    failures = collected["failures"]
+    closes = [r for r in collected["price_data"] if r["close"] is not None]
+    reddit = [p for p in collected["posts"] if p["source"].startswith("reddit/")]
+    hn_count = len(collected["posts"]) - len(reddit)
+
+    price_detail = f"{len({r['ticker'] for r in closes})}/{len(config.tickers)}銘柄"
+    if closes:
+        price_detail += f"、最新の終値は{max(r['timestamp'][:10] for r in closes)}"
+
+    sources = [
+        ("価格", len(closes), price_detail, _price_gaps(config, collected, db)),
+        ("RSS", len(collected["articles"]), f"{len(collected['articles'])}件", failures["rss"]),
+        ("Reddit", len(reddit), f"{len(reddit)}件", failures["reddit"]),
+    ]
+    if config.hackernews.enabled:
+        sources.append(("HackerNews", hn_count, f"{hn_count}件", failures["hackernews"]))
+
+    statuses = []
+    for source, count, detail, gaps in sources:
+        by_reason: dict[str, list[str]] = {}
+        for item, reason in gaps.items():
+            by_reason.setdefault(reason, []).append(item)
+        parts = [detail] + [f"{', '.join(items)}: {reason}" for reason, items in by_reason.items()]
+        if not gaps:
+            status = "正常"
+        else:
+            status = "一部取得できず" if count else "取得できず"
+        statuses.append({
+            "source": source, "status": status, "ok": not gaps, "detail": "<br>".join(parts),
+        })
+    return statuses
 
 
 def _report_day_start_utc(report_date: str) -> str:
@@ -450,6 +535,7 @@ def run_daily(
         db.insert_price_data(collected["price_data"])
         db.insert_articles(collected["articles"])
         db.insert_community_posts(collected["posts"])
+        collection_status = _build_collection_status(cfg, collected, db)
 
         # Phase 2: Detection (clear previous anomalies for fresh analysis)
         console.print("[bold cyan][daily] Phase 2/4: 異常検出...")
@@ -813,6 +899,7 @@ def run_daily(
             story_summary=story_summary,
             narrative_transitions=narrative_transitions,
             transition_outlook=transition_outlook,
+            collection_status=collection_status,
         )
 
         output_dir = Path(cfg.report.output_dir)
@@ -821,6 +908,9 @@ def run_daily(
         report_path.write_text(report_md, encoding="utf-8")
 
         console.print(f"[bold green][daily] 構造変化レポート保存: {report_path}")
+        incomplete = [f"{s['source']}({s['status']})" for s in collection_status if not s["ok"]]
+        if incomplete:
+            console.print(f"[bold yellow][daily] 収集に欠けあり: {', '.join(incomplete)}")
 
     except Exception:
         logger.exception("Daily pipeline failed")
@@ -871,6 +961,21 @@ def run_weekly(
 
         # Generate charts
         today = date or datetime.now().strftime("%Y-%m-%d")
+
+        # Signal calibration: realized outcomes of SPP buckets / mention surges
+        try:
+            from app.enrichers.signal_calibration import compute_signal_calibration
+            analysis["signal_calibration"] = compute_signal_calibration(db, today)
+        except Exception:
+            logger.exception("Failed to compute signal calibration")
+
+        # Medium-term trends and follow-up of recent large moves
+        try:
+            from app.enrichers.trend_tracker import compute_event_followups, compute_trend_board
+            analysis["trend_board"] = compute_trend_board(db, cfg.tickers, today)
+            analysis["event_followups"] = compute_event_followups(db, today)
+        except Exception:
+            logger.exception("Failed to compute trend board")
         output_dir = Path(cfg.report.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         try:

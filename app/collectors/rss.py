@@ -9,6 +9,7 @@ from typing import Any
 
 import feedparser
 
+from app.collectors.base import describe_error
 from app.config import RSSFeed
 
 logger = logging.getLogger(__name__)
@@ -55,21 +56,32 @@ def _extract_summary(entry: Any) -> str | None:
     return summary
 
 
-def collect_rss(feeds: list[RSSFeed]) -> list[dict[str, Any]]:
+def collect_rss(
+    feeds: list[RSSFeed], failures: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
     """Collect articles from RSS feeds.
 
     Args:
         feeds: List of RSSFeed config objects with name and url.
+        failures: If given, filled with feed name -> reason for each feed
+            that returned no articles.
 
     Returns:
         List of dicts with keys: source, url, title, summary, published_at.
     """
     articles: list[dict[str, Any]] = []
+    failures = {} if failures is None else failures
 
     for feed_cfg in feeds:
         try:
             logger.info("Parsing RSS feed: %s (%s)", feed_cfg.name, feed_cfg.url)
             parsed = feedparser.parse(feed_cfg.url)
+
+            status = parsed.get("status", 200)
+            if status >= 400 and not parsed.entries:
+                logger.warning("Feed %s returned HTTP %d", feed_cfg.name, status)
+                failures[feed_cfg.name] = f"HTTP {status}"
+                continue
 
             if parsed.bozo and not parsed.entries:
                 logger.warning(
@@ -77,6 +89,7 @@ def collect_rss(feeds: list[RSSFeed]) -> list[dict[str, Any]]:
                     feed_cfg.name,
                     getattr(parsed, "bozo_exception", "unknown"),
                 )
+                failures[feed_cfg.name] = describe_error(parsed.get("bozo_exception"))
                 continue
 
             count = 0
@@ -103,9 +116,12 @@ def collect_rss(feeds: list[RSSFeed]) -> list[dict[str, Any]]:
                     )
 
             logger.info("Collected %d articles from %s", count, feed_cfg.name)
+            if count == 0:
+                failures[feed_cfg.name] = "応答は正常だが0件"
 
-        except Exception:
+        except Exception as exc:
             logger.exception("Failed to collect RSS feed: %s", feed_cfg.name)
+            failures[feed_cfg.name] = describe_error(exc)
 
     logger.info("Total RSS articles collected: %d", len(articles))
     return articles

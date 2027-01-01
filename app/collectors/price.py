@@ -7,7 +7,7 @@ from typing import Any
 
 import yfinance as yf
 
-from app.collectors.base import PriceCollector
+from app.collectors.base import PriceCollector, describe_error
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,12 @@ def _has_split(df: Any) -> bool:
 class YFinancePriceCollector(PriceCollector):
     """Collects OHLCV data via the yfinance library."""
 
-    def collect(self, tickers: list[str], period: str = "5d") -> list[dict[str, Any]]:
+    def collect(
+        self,
+        tickers: list[str],
+        period: str = "5d",
+        failures: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
         """Collect OHLCV price data for the given tickers.
 
         Prices are split/dividend-adjusted by yfinance. If a split occurs
@@ -36,12 +41,15 @@ class YFinancePriceCollector(PriceCollector):
         Args:
             tickers: List of stock ticker symbols (e.g. ["NVDA", "MSFT"]).
             period: yfinance period string (e.g. "1d", "5d", "1mo", "3mo").
+            failures: If given, filled with ticker -> reason for each ticker
+                that returned no data.
 
         Returns:
             List of dicts with keys: ticker, timestamp, open, high, low,
             close, volume.  NaN values are converted to None.
         """
         rows: list[dict[str, Any]] = []
+        failures = {} if failures is None else failures
 
         for ticker in tickers:
             try:
@@ -51,6 +59,7 @@ class YFinancePriceCollector(PriceCollector):
 
                 if df.empty:
                     logger.warning("No price data returned for %s", ticker)
+                    failures[ticker] = "応答が空"
                     continue
 
                 if period != SPLIT_REFETCH_PERIOD and _has_split(df):
@@ -74,8 +83,9 @@ class YFinancePriceCollector(PriceCollector):
 
                 logger.info("Collected %d price rows for %s", len(df), ticker)
 
-            except Exception:
+            except Exception as exc:
                 logger.exception("Failed to collect price data for %s", ticker)
+                failures[ticker] = describe_error(exc)
 
         logger.info("Total price rows collected: %d", len(rows))
         return rows

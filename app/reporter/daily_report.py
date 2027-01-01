@@ -87,6 +87,7 @@ def generate_structural_report(
     story_summary: str | None = None,
     narrative_transitions: list[dict[str, Any]] | None = None,
     transition_outlook: dict[str, Any] | None = None,
+    collection_status: list[dict[str, Any]] | None = None,
 ) -> str:
     """Generate a structural change observation report.
 
@@ -103,6 +104,8 @@ def generate_structural_report(
         non_ai_highlights: Non-AI structural change highlights (optional).
         overheat_alert: Narrative overheat alert dict (optional).
         early_drift_candidates: Early drift detection results (optional).
+        collection_status: Per-source collection results with keys: source,
+            status, ok, detail (optional).
 
     Returns:
         Rendered Markdown string.
@@ -140,6 +143,7 @@ def generate_structural_report(
         story_summary=story_summary or "",
         narrative_transitions=narrative_transitions or [],
         transition_outlook=transition_outlook,
+        collection_status=collection_status or [],
         generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     )
 
