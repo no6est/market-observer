@@ -8,7 +8,7 @@ from typing import Any
 
 import requests
 
-from app.llm.guard import citation_numbers, explanation_problem, unpublishable
+from app.llm.guard import citation_numbers, explanation_problem, normalize_citations, unpublishable
 
 logger = logging.getLogger(__name__)
 
@@ -207,7 +207,7 @@ class GeminiClient:
         text = self.generate(material, max_tokens=300, system=_EXPLAIN_RULES)
         if text is None:
             return None
-        text = " ".join(text.split())
+        text = normalize_citations(" ".join(text.split()))
         if not citation_numbers(text):
             # Without a source nothing the model says can be checked, so only
             # facts from our own data are published.

@@ -7,6 +7,7 @@ fails is discarded and the deterministic template is used instead.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 _MARKUP = re.compile(r"https?://|www\.|<[a-zA-Z/!]|\]\(|```|\{\{|\{%", re.IGNORECASE)
 _ADVICE = re.compile(
@@ -15,7 +16,7 @@ _ADVICE = re.compile(
     r"|(?:購入|売却|投資)して(?:ください|おきましょう)|(?:購入|売却|投資)しましょう"
 )
 _CITATION = re.compile(r"\[([\d,、\s]+)\]")
-_MOVE = re.compile(r"(\d+\.\d+)[%％]\s*(?:の|と|も|ほど)?(?:大幅な?|大きく|急)?(上昇|高|下落|安)")
+_MOVE = re.compile(r"(\d+\.\d+)[%％]\s*(?:の|と|も|ほど)?(?:大幅な?|大きく|急)?(上昇|値上がり|高|下落|値下がり|安)")
 _MAX_CHARS = 600
 _UNITS = {"": 1, "万": 10 ** 4, "億": 10 ** 8}
 
@@ -28,6 +29,12 @@ def unpublishable(text: str) -> str | None:
     if _MARKUP.search(text):
         return "contains markup"
     return "gives investment advice" if _ADVICE.search(text) else None
+
+
+def normalize_citations(text: str) -> str:
+    """Write ［1］ and 【1】 as [1], so that no citation goes unnoticed."""
+    return re.sub(r"[［【\[]\s*([\d０-９,、，\s]+?)\s*[］】\]]",
+                  lambda m: f"[{unicodedata.normalize('NFKC', m[1])}]", text)
 
 
 def citation_numbers(text: str) -> set[int]:
@@ -70,8 +77,12 @@ def explanation_problem(
         # Rounding a given figure is fine; a new figure is not.
         if not any(abs(value - k) <= tolerance for k in known):
             return f"contains a figure that was not given ({value})"
+    move = re.search(r"([+-]?)(\d+\.?\d*)%", finding)
     for figure, word in _MOVE.findall(text):
-        sign = re.search(r"([+-]?)" + re.escape(figure) + "%", finding)
-        if sign and (sign[1] == "-") != (word in ("下落", "安")):
+        tolerance = 0.5 * 10 ** -len(figure.split(".")[1]) + 1e-9
+        if (
+            move and abs(float(move[2]) - float(figure)) <= tolerance
+            and (move[1] == "-") != (word in ("下落", "安", "値下がり"))
+        ):
             return "reverses the direction of the move"
     return None

@@ -10,6 +10,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
+from urllib3.exceptions import ProtocolError
 
 from app.collectors.community import collect_hackernews
 from app.collectors.filings import collect_filings
@@ -25,7 +27,7 @@ from app.reporter.daily_report import (
     generate_monthly_report, generate_structural_report, generate_weekly_report,
 )
 from app.utils.external_text import clean_text, publishable, safe_url
-from app.utils.http_client import fetch_url
+from app.utils.http_client import _read_some, fetch_url
 
 
 @pytest.mark.parametrize("raw, clean", [
@@ -76,6 +78,7 @@ MATERIAL = '"終値": "163.73", "出来高": 22163400 前日比1.19%'
     ("2216.3万株に増えた [1]。", None),
     ("1.19%上昇した [1]。", None),
     ("1.19%下落した [1]。", "direction"),
+    ("1.2%値下がりした [1]。", "direction"),
     ("不正会計が発覚し急落した。規模は不明。", "without citing"),
     ("今すぐ購入してください [1]。", "advice"),
     ("上昇した [3]。", "does not exist"),
@@ -108,6 +111,20 @@ def test_outside_text_is_data_not_instruction() -> None:
     data = json.loads(payload["contents"][0]["parts"][0]["text"])
     assert data["記事・投稿・開示"][0]["見出し"] == attack
     assert "tools" not in payload
+
+
+@pytest.mark.parametrize("mark", ["［1］", "【1】", "［１］", "[ 1 ]"])
+def test_other_brackets_are_citations_too(mark) -> None:
+    assert _explain(f"報道を受けて動いた {mark}。")[1] == "報道を受けて動いた [1]。"
+    client, text, _ = _explain("報道を受けて動いた ［9］。")
+    assert (text, client.failures) == (None, 1)
+
+
+def test_broken_transfer_is_a_connection_error() -> None:
+    response = MagicMock()
+    response.raw.read1.side_effect = ProtocolError("x")
+    with pytest.raises(requests.ConnectionError):
+        _read_some(response)
 
 
 def test_rejected_answer_counts_as_failure() -> None:

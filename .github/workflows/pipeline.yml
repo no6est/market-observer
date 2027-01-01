@@ -83,6 +83,7 @@ jobs:
   run:
     if: github.event.inputs.pipeline != 'seed-r2' && github.event.inputs.pipeline != 'check-r2'
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # a daily run takes about 3
     outputs:
       pipeline: ${{ env.PIPELINE }}
       report_date: ${{ env.REPORT_DATE }}

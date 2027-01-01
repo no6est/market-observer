@@ -14,6 +14,7 @@ from tenacity import (
     stop_after_attempt,
     wait_exponential,
 )
+from urllib3.exceptions import ProtocolError, ReadTimeoutError
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,14 @@ def _rate_limit(url: str) -> None:
     _last_request_time[domain] = time.time()
 
 
+def _read_some(resp: requests.Response) -> bytes:
+    """Read what has arrived, raising the errors that requests itself would."""
+    try:
+        return resp.raw.read1(64 * 1024, decode_content=True)
+    except (ReadTimeoutError, ProtocolError) as exc:
+        raise requests.ConnectionError(exc) from exc
+
+
 @retry(
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=2, max=30),
@@ -54,7 +63,7 @@ def fetch_url(url: str, timeout: int = 30, **kwargs: Any) -> requests.Response:
         body = bytearray()
         # read1 returns whatever has arrived. Waiting for full chunks would let
         # a server that sends one byte at a time hold the run for hours.
-        while chunk := resp.raw.read1(64 * 1024, decode_content=True):
+        while chunk := _read_some(resp):
             body += chunk
             if len(body) > _MAX_BYTES or time.monotonic() - started > _MAX_SECONDS:
                 raise ValueError(f"Response too large or too slow: {len(body)} bytes")
