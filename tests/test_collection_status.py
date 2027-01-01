@@ -138,13 +138,19 @@ class TestCollectorFailures:
         assert failures == {"個別記事": "2件中1件を取得できず"}
 
     @pytest.mark.parametrize("parsed, reason", [
-        ({"status": 404, "bozo": 0, "entries": []}, "配信先が見つからない"),
-        ({"status": 200, "bozo": 1, "bozo_exception": ValueError("x"), "entries": []}, "データを読み取れなかった"),
-        ({"status": 200, "bozo": 0, "entries": []}, "応答は正常だが0件"),
+        ({"bozo": 1, "bozo_exception": ValueError("x"), "entries": []}, "データを読み取れなかった"),
+        ({"bozo": 0, "entries": []}, "応答は正常だが0件"),
     ])
     def test_rss(self, parsed, reason) -> None:
         failures: dict[str, str] = {}
-        with patch("app.collectors.rss.feedparser.parse",
-                   return_value=feedparser.FeedParserDict(parsed)):
+        with patch("app.collectors.rss.fetch_url"), \
+                patch("app.collectors.rss.feedparser.parse",
+                      return_value=feedparser.FeedParserDict(parsed)):
             assert collect_rss([RSSFeed(name="F", url="http://x")], failures=failures) == []
         assert failures == {"F": reason}
+
+    def test_rss_http_error(self) -> None:
+        failures: dict[str, str] = {}
+        with patch("app.collectors.rss.fetch_url", side_effect=_http_error(404)):
+            collect_rss([RSSFeed(name="F", url="http://x")], failures=failures)
+        assert failures == {"F": "配信先が見つからない"}

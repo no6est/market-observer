@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 
 _last_request_time: dict[str, float] = {}
 _MIN_INTERVAL_SECONDS = 1.0
+# A feed or API answer is far smaller; anything above is a fault or an attack.
+_MAX_BYTES = 10 * 1024 * 1024
+_MAX_SECONDS = 90
 _USER_AGENT = "MarketObservability/0.2 (internal research tool)"
 
 
@@ -39,14 +42,21 @@ def _rate_limit(url: str) -> None:
     retry=retry_if_exception_type((requests.ConnectionError, requests.Timeout)),
 )
 def fetch_url(url: str, timeout: int = 30, **kwargs: Any) -> requests.Response:
-    """Fetch a URL with rate limiting and retry logic."""
+    """Fetch a URL with rate limiting, retries, and limits on size and time."""
     _rate_limit(url)
     headers = kwargs.pop("headers", {})
     headers.setdefault("User-Agent", _USER_AGENT)
 
     logger.debug("Fetching: %s", url)
-    resp = requests.get(url, timeout=timeout, headers=headers, **kwargs)
-    resp.raise_for_status()
+    started = time.monotonic()
+    with requests.get(url, timeout=timeout, headers=headers, stream=True, **kwargs) as resp:
+        resp.raise_for_status()
+        body = bytearray()
+        for chunk in resp.iter_content(64 * 1024):
+            body += chunk
+            if len(body) > _MAX_BYTES or time.monotonic() - started > _MAX_SECONDS:
+                raise ValueError(f"Response too large or too slow: {len(body)} bytes")
+        resp._content = bytes(body)
     return resp
 
 

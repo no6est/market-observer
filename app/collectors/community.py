@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.collectors.base import describe_error
+from app.utils.external_text import clean_text, safe_url
 from app.utils.http_client import fetch_json
 
 logger = logging.getLogger(__name__)
@@ -68,18 +69,20 @@ def collect_reddit(
                     if post.get("stickied"):
                         continue
 
-                    title = post.get("title")
+                    title = clean_text(post.get("title"), 300)
                     permalink = post.get("permalink")
                     if not title or not permalink:
                         continue
 
-                    post_url = f"https://www.reddit.com{permalink}"
+                    post_url = safe_url(f"https://www.reddit.com{permalink}")
+                    if not post_url:
+                        continue
 
                     posts.append({
                         "source": f"reddit/r/{sub}",
                         "url": post_url,
                         "title": title,
-                        "body": (post.get("selftext") or "")[:2000] or None,
+                        "body": clean_text(post.get("selftext"), 2000) or None,
                         "score": post.get("score", 0),
                         "num_comments": post.get("num_comments", 0),
                         "author": post.get("author"),
@@ -155,12 +158,12 @@ def collect_hackernews(
                 if score < min_score:
                     continue
 
-                title = item.get("title")
+                title = clean_text(item.get("title"), 300)
                 if not title:
                     continue
 
                 story_url = (
-                    item.get("url")
+                    safe_url(item.get("url"))
                     or f"https://news.ycombinator.com/item?id={story_id}"
                 )
 
@@ -168,7 +171,7 @@ def collect_hackernews(
                     "source": "hackernews",
                     "url": story_url,
                     "title": title,
-                    "body": (item.get("text") or "")[:2000] or None,
+                    "body": clean_text(item.get("text"), 2000) or None,
                     "score": score,
                     "num_comments": item.get("descendants", 0),
                     "author": item.get("by"),

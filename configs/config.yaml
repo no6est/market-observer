@@ -24,20 +24,35 @@ rss_feeds:
   - name: TheVerge
     url: https://www.theverge.com/rss/index.xml
   # 非テック系（ナラティブ多様性確保）
-  - name: ReutersBusiness
-    url: https://www.reutersagency.com/feed/?best-topics=business-finance
   - name: CNBC
     url: https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114
   - name: MarketWatch
     url: https://feeds.content.dowjones.io/public/rss/mw_topstories
 
+# 会社の公式開示（米国証券取引委員会の公開 API）。書類の種類と日付だけを使う。
+# XOM は会社番号が銘柄と一致しないため、正しい番号を確かめるまで対象外。
+sec_filings:
+  enabled: true
+  lookback_days: 4
+  ciks:
+    NVDA: 1045810
+    MSFT: 789019
+    GOOGL: 1652044
+    SNOW: 1640147
+    CRWD: 1535527
+    DDOG: 1561550
+    PLTR: 1321655
+    NET: 1477333
+    MDB: 1441816
+    PATH: 1734722
+    JPM: 19617
+    UNH: 731766
+    LMT: 936468
+    NEE: 753308
+
+# 自動取得を拒否され、2026-03 から1件も取得できていないため止めている。
 reddit:
-  subreddits:
-    - wallstreetbets
-    - stocks
-    - technology
-    - investing
-    - energy
+  subreddits: []
   limit_per_sub: 50
 
 hackernews:

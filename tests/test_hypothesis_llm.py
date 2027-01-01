@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -33,15 +34,18 @@ def _generate(answer: str | None, articles=ARTICLES, posts=POSTS) -> tuple[dict,
 def test_prompt_has_prices_and_numbered_sources() -> None:
     _, prompt = _generate("説明。")
     assert "Google(GOOGL)" in prompt
-    assert "2026-11-23: 終値 281.90, 出来高 1,000" in prompt
-    assert "[1] (CNBC) Google [update] — First summary" in prompt
-    assert "[2] (hackernews) Ask about Google — second body" in prompt
+    data = json.loads(prompt)
+    assert data["直近の値動き"] == [{"日付": "2026-11-23", "終値": "281.90", "出来高": 1000}]
+    assert [list(s.values()) for s in data["記事・投稿・開示"]] == [
+        [1, "CNBC", "Google [update]", "First summary"],
+        [2, "hackernews", "Ask about Google", "second body"],
+    ]
     assert "someone" not in prompt
 
 
 def test_prompt_without_material() -> None:
     hypothesis, prompt = _generate("説明。", articles=[], posts=[])
-    assert prompt.count("\nなし\n") == 1
+    assert json.loads(prompt)["記事・投稿・開示"] == []
     assert hypothesis["sources"] == []
 
 

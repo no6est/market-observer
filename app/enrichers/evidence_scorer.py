@@ -122,6 +122,9 @@ def _compute_official_evidence(
     posts: list[dict[str, Any]],
 ) -> float:
     """Score based on presence of official announcements."""
+    if any(_is_from(a, frozenset({"sec.gov"})) for a in articles):
+        return 1.0
+
     all_texts = []
     for a in articles:
         all_texts.append((a.get("title") or "").lower())
