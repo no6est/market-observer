@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
+from app.collectors.base import describe_error
 from app.utils.http_client import fetch_json
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,11 @@ def _epoch_to_iso(epoch: float | int | None) -> str | None:
         return None
 
 
-def collect_reddit(subreddits: list[str], limit: int = 50) -> list[dict[str, Any]]:
+def collect_reddit(
+    subreddits: list[str],
+    limit: int = 50,
+    failures: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """Collect hot posts from Reddit subreddits using the public JSON API.
 
     Uses https://www.reddit.com/r/{sub}/hot.json with no authentication.
@@ -36,12 +41,15 @@ def collect_reddit(subreddits: list[str], limit: int = 50) -> list[dict[str, Any
     Args:
         subreddits: List of subreddit names (e.g. ["stocks", "technology"]).
         limit: Maximum number of posts to fetch per subreddit.
+        failures: If given, filled with "r/<name>" -> reason for each
+            subreddit that returned no posts.
 
     Returns:
         List of dicts with keys: source, url, title, body, score,
         num_comments, author, created_at.
     """
     posts: list[dict[str, Any]] = []
+    failures = {} if failures is None else failures
 
     for sub in subreddits:
         try:
@@ -83,15 +91,22 @@ def collect_reddit(subreddits: list[str], limit: int = 50) -> list[dict[str, Any
                     logger.exception("Failed to parse Reddit post in r/%s", sub)
 
             logger.info("Collected %d posts from r/%s", count, sub)
+            if count == 0:
+                failures[f"r/{sub}"] = "応答は正常だが0件"
 
-        except Exception:
+        except Exception as exc:
             logger.exception("Failed to fetch Reddit r/%s", sub)
+            failures[f"r/{sub}"] = describe_error(exc)
 
     logger.info("Total Reddit posts collected: %d", len(posts))
     return posts
 
 
-def collect_hackernews(min_score: int = 10, limit: int = 100) -> list[dict[str, Any]]:
+def collect_hackernews(
+    min_score: int = 10,
+    limit: int = 100,
+    failures: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """Collect top stories from HackerNews.
 
     Uses the HackerNews Firebase API:
@@ -101,12 +116,15 @@ def collect_hackernews(min_score: int = 10, limit: int = 100) -> list[dict[str, 
     Args:
         min_score: Minimum score threshold for including a story.
         limit: Maximum number of story IDs to fetch from the top stories list.
+        failures: If given, filled with what could not be fetched -> reason.
 
     Returns:
         List of dicts with keys: source, url, title, body, score,
         num_comments, author, created_at.
     """
     posts: list[dict[str, Any]] = []
+    failures = {} if failures is None else failures
+    failed_items = 0
 
     try:
         logger.info(
@@ -119,6 +137,7 @@ def collect_hackernews(min_score: int = 10, limit: int = 100) -> list[dict[str, 
 
         if not isinstance(story_ids, list):
             logger.warning("Unexpected response from HN topstories endpoint")
+            failures["記事一覧"] = "想定外の応答"
             return posts
 
         story_ids = story_ids[:limit]
@@ -158,9 +177,14 @@ def collect_hackernews(min_score: int = 10, limit: int = 100) -> list[dict[str, 
 
             except Exception:
                 logger.exception("Failed to fetch HN story %s", story_id)
+                failed_items += 1
 
-    except Exception:
+        if failed_items:
+            failures["個別記事"] = f"{len(story_ids)}件中{failed_items}件を取得できず"
+
+    except Exception as exc:
         logger.exception("Failed to fetch HackerNews top stories")
+        failures["記事一覧"] = describe_error(exc)
 
     logger.info("Total HackerNews posts collected: %d", len(posts))
     return posts

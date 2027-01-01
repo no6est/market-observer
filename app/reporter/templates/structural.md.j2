@@ -2,6 +2,21 @@
 
 ---
 
+{% if collection_status -%}
+## データ収集状況
+
+{% if collection_status | rejectattr("ok") | list -%}
+> **注意**: 取得できなかったデータがあります。該当する銘柄や情報源は、下の分析に反映されていないか、件数が実際より少なくなっています。イベントがないことは「異常なし」を意味しません。
+
+{% endif -%}
+| 収集元 | 状況 | 内容 |
+|--------|------|------|
+{% for s in collection_status -%}
+| {{ s.source }} | {{ s.status if s.ok else "**" ~ s.status ~ "**" }} | {{ s.detail }} |
+{% endfor %}
+---
+
+{% endif -%}
 ## 構造インパクトランキング
 
 | 順位 | 銘柄 | ショックタイプ | SIS | 裏付け | SPP | シグナル | サマリー |
