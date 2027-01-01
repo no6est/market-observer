@@ -37,7 +37,7 @@ def test_prompt_has_prices_and_numbered_sources() -> None:
     data = json.loads(prompt)
     assert data["直近の値動き"] == [{"日付": "2026-11-23", "終値": "281.90", "出来高": 1000}]
     assert [list(s.values()) for s in data["記事・投稿・開示"]] == [
-        [1, "CNBC", "Google [update]", "First summary"],
+        [1, "CNBC", "Google ［update］", "First summary"],
         [2, "hackernews", "Ask about Google", "second body"],
     ]
     assert "someone" not in prompt
@@ -55,7 +55,7 @@ def test_citation_numbers_match_the_report() -> None:
     args = {k: [] for k in ("events", "structural_themes", "causal_chains", "propagation",
                             "structural_questions", "tracking_queries")}
     report = generate_structural_report(**args, hypotheses=[hypothesis], date="2027-01-01")
-    assert "  - \\[1\\] [Google (update)](https://a.example/1)（CNBC）\n" in report
+    assert "  - \\[1\\] [Google ［update］](https://a.example/1)（CNBC）\n" in report
     assert "  - \\[2\\] [Ask about Google](https://b.example/2)（hackernews）\n- **反論" in report
 
 

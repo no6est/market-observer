@@ -594,7 +594,7 @@ def run_daily(
         console.print("[bold cyan][daily] Phase 3/5: 構造変化分析...")
         # Filings stay out of the DB: a move often follows days later, and as
         # articles they would be counted as mentions.
-        articles = collected["filings"] + db.get_recent_articles(hours=24)
+        articles = db.get_recent_articles(hours=24) + collected["filings"]
         posts = db.get_recent_posts(hours=24)
 
         enriched_events, propagation_list = _enrich_events(

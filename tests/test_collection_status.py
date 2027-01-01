@@ -74,6 +74,17 @@ def _price_status(config: AppConfig) -> dict:
 
 
 class TestDailyReport:
+    def test_filings_reach_the_hypotheses_but_not_the_db(self, config, tmp_path) -> None:
+        config.sec_filings.ciks = {"AAA": 1}
+        filing = {"source": "SEC", "url": "https://www.sec.gov/1", "title": "AAA", "summary": None}
+        with _patch_prices({"AAA": _frame([1.0, 2.0]), "BBB": _frame([1.0, 2.0])}), \
+                patch("app.collectors.filings.collect_filings", return_value=[filing]), \
+                patch("app.enrichers.hypothesis.generate_hypotheses", return_value=[]) as generate:
+            report, _ = _run_daily(config, tmp_path)
+        assert generate.call_args.args[1] == [filing]
+        assert "| SEC開示 | 正常 | 1件 |" in report
+        assert Database(config.database_path).get_recent_articles(hours=24) == []
+
     def test_total_price_failure_is_visible(self, config, tmp_path) -> None:
         with patch("app.collectors.price.create_price_collector", side_effect=RuntimeError("x")):
             report, output = _run_daily(config, tmp_path)

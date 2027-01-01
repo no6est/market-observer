@@ -8,7 +8,7 @@ from typing import Any
 
 import requests
 
-from app.llm.guard import explanation_problem, has_markup
+from app.llm.guard import citation_numbers, explanation_problem, unpublishable
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,18 @@ _EXPLAIN_RULES = (
     "- URL、リンク、HTML、箇条書きを使わない\n"
     "- 2〜3文、自然な日本語。前置きなしで本文だけ"
 )
+
+
+def _without_cause(finding: str, prices: list[dict[str, Any]]) -> str:
+    """Describe a move for which no source was cited."""
+    text = f"{finding}。"
+    if len(prices) >= 2:
+        before, after = prices[-2:]
+        text += f"{after['timestamp'][:10]}の終値は{after['close']:,.2f}（前日{before['close']:,.2f}）"
+        if before["volume"] and after["volume"]:
+            text += f"、出来高は{after['volume']:,}（前日{before['volume']:,}）"
+        text += "。"
+    return text + "原因を示す記事は見つからなかった。"
 
 
 class GeminiClient:
@@ -111,7 +123,8 @@ class GeminiClient:
         return text or None
 
     def generate(
-        self, prompt: str, max_tokens: int = 1024, system: str | None = None
+        self, prompt: str, max_tokens: int = 1024, system: str | None = None,
+        publish: bool = True,
     ) -> str | None:
         """Send a prompt to Gemini and return the text response.
 
@@ -133,8 +146,8 @@ class GeminiClient:
             )
             resp.raise_for_status()
             text = self._extract_text(resp.json())
-            if text is not None and has_markup(text):
-                logger.warning("Gemini output contains links or markup; discarding")
+            if publish and text is not None and (problem := unpublishable(text)):
+                logger.warning("Gemini output %s; discarding", problem)
                 text = None
             if text is None:
                 self.failures += 1
@@ -195,7 +208,11 @@ class GeminiClient:
         if text is None:
             return None
         text = " ".join(text.split())
-        problem = explanation_problem(text, material, len(sources))
+        if not citation_numbers(text):
+            # Without a source nothing the model says can be checked, so only
+            # facts from our own data are published.
+            return _without_cause(finding, prices)
+        problem = explanation_problem(text, material, len(sources), finding)
         if problem:
             logger.warning("Discarded the explanation for %s: %s", ticker, problem)
             self.failures += 1

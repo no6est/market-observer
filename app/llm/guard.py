@@ -11,16 +11,23 @@ import re
 _MARKUP = re.compile(r"https?://|www\.|<[a-zA-Z/!]|\]\(|```|\{\{|\{%", re.IGNORECASE)
 _ADVICE = re.compile(
     r"買うべき|売るべき|買い推奨|売り推奨|購入を(?:お)?(?:勧|薦|すす)め|売却を(?:お)?(?:勧|薦|すす)め"
-    r"|投資すべき|買い時|売り時|目標株価は"
+    r"|投資すべき|買い時|売り時|目標株価は|買いましょう|売りましょう"
+    r"|(?:購入|売却|投資)して(?:ください|おきましょう)|(?:購入|売却|投資)しましょう"
 )
 _CITATION = re.compile(r"\[([\d,、\s]+)\]")
-_NO_CAUSE = re.compile(r"見つか[らり]|見当た[らり]|見つけられ|確認でき|特定でき|特定されて(?:い)?ない|断定(?:は)?でき|不明")
+_MOVE = re.compile(r"(\d+\.\d+)[%％]\s*(?:の|と|も|ほど)?(?:大幅な?|大きく|急)?(上昇|高|下落|安)")
 _MAX_CHARS = 600
+_UNITS = {"": 1, "万": 10 ** 4, "億": 10 ** 8}
 
 
-def has_markup(text: str) -> bool:
-    """Return True for links, HTML, code or template syntax; none is ever asked for."""
-    return bool(_MARKUP.search(text))
+def unpublishable(text: str) -> str | None:
+    """Return why no AI text like this may be published, or None.
+
+    Applies to every text; links, HTML, code and advice are never asked for.
+    """
+    if _MARKUP.search(text):
+        return "contains markup"
+    return "gives investment advice" if _ADVICE.search(text) else None
 
 
 def citation_numbers(text: str) -> set[int]:
@@ -28,37 +35,43 @@ def citation_numbers(text: str) -> set[int]:
     return {int(n) for group in _CITATION.findall(text) for n in re.findall(r"\d+", group)}
 
 
-def _decimals(text: str) -> list[tuple[float, int]]:
-    """Return (value, number of decimals) for each figure written with decimals."""
+def _decimals(text: str) -> list[tuple[float, float]]:
+    """Return (value, rounding tolerance) for each figure written with decimals."""
     return [
-        (float(whole.replace(",", "") + "." + frac), len(frac))
-        for whole, frac in re.findall(r"(\d[\d,]*)\.(\d+)", text)
+        (float(whole.replace(",", "") + "." + frac) * _UNITS[unit],
+         0.5 * 10 ** -len(frac) * _UNITS[unit] + 1e-9)
+        for whole, frac, unit in re.findall(r"(\d[\d,]*)\.(\d+)\s*([万億]?)", text)
     ]
 
 
-def explanation_problem(text: str, material: str, source_count: int) -> str | None:
+def explanation_problem(
+    text: str, material: str, source_count: int, finding: str = ""
+) -> str | None:
     """Return why an explanation must not be published, or None if it may be.
 
     Args:
         text: Model output.
         material: Everything the model was given as data.
         source_count: Number of numbered sources in the material.
+        finding: The detected move, e.g. "-5.71%", to check its direction.
     """
     if len(text) > _MAX_CHARS:
         return "too long"
-    if has_markup(text):
-        return "contains markup"
-    if _ADVICE.search(text):
-        return "gives investment advice"
+    if problem := unpublishable(text):
+        return problem
     cited = citation_numbers(text)
     if any(not 1 <= n <= source_count for n in cited):
         return "cites a source that does not exist"
-    if not cited and not _NO_CAUSE.search(text):
+    if not cited:
         return "explains without citing a source"
     known = [value for value, _ in _decimals(material)]
     known += [float(n) for n in re.findall(r"\d+", material.replace(",", ""))]
-    for value, places in _decimals(_CITATION.sub("", text)):
+    for value, tolerance in _decimals(_CITATION.sub("", text)):
         # Rounding a given figure is fine; a new figure is not.
-        if not any(abs(value - k) <= 0.5 * 10 ** -places + 1e-9 for k in known):
+        if not any(abs(value - k) <= tolerance for k in known):
             return f"contains a figure that was not given ({value})"
+    for figure, word in _MOVE.findall(text):
+        sign = re.search(r"([+-]?)" + re.escape(figure) + "%", finding)
+        if sign and (sign[1] == "-") != (word in ("下落", "安")):
+            return "reverses the direction of the move"
     return None

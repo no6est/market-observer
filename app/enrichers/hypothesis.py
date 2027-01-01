@@ -58,7 +58,12 @@ def _compute_confidence(
 def _build_sources(
     articles: list[dict[str, Any]], posts: list[dict[str, Any]]
 ) -> list[dict[str, str]]:
-    """List matched content in the order that [n] citations refer to."""
+    """List matched content in the order that [n] citations refer to.
+
+    Filings get their own places so that they do not push out the news.
+    """
+    filings = [a for a in articles if a.get("source") == "SEC"]
+    news = [a for a in articles if a.get("source") != "SEC"]
     return [
         {
             "source": item.get("source", ""),
@@ -66,7 +71,7 @@ def _build_sources(
             "url": safe_url(item["url"]),
             "summary": clean_text(item.get("summary") or item.get("body"), 350),
         }
-        for item in articles[:5] + posts[:5]
+        for item in filings[:2] + news[:5] + posts[:5]
         if safe_url(item.get("url"))
     ]
 

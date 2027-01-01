@@ -16,6 +16,8 @@ from app.utils.http_client import fetch_url
 
 logger = logging.getLogger(__name__)
 
+_MAX_ENTRIES = 200  # per feed; real feeds carry 10-50
+
 
 def _parse_published_date(entry: Any) -> str | None:
     """Extract and normalize a published date from a feed entry to ISO format.
@@ -87,7 +89,7 @@ def collect_rss(
                 continue
 
             count = 0
-            for entry in parsed.entries:
+            for entry in parsed.entries[:_MAX_ENTRIES]:
                 try:
                     link = safe_url(getattr(entry, "link", None))
                     title = clean_text(getattr(entry, "title", None), 300)
