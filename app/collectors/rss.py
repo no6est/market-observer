@@ -9,7 +9,7 @@ from typing import Any
 
 import feedparser
 
-from app.collectors.base import describe_error
+from app.collectors.base import describe_error, describe_status
 from app.config import RSSFeed
 
 logger = logging.getLogger(__name__)
@@ -80,7 +80,7 @@ def collect_rss(
             status = parsed.get("status", 200)
             if status >= 400 and not parsed.entries:
                 logger.warning("Feed %s returned HTTP %d", feed_cfg.name, status)
-                failures[feed_cfg.name] = f"HTTP {status}"
+                failures[feed_cfg.name] = describe_status(status)
                 continue
 
             if parsed.bozo and not parsed.entries:

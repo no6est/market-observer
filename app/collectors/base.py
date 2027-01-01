@@ -9,17 +9,32 @@ import requests
 from tenacity import RetryError
 
 
-def describe_error(exc: BaseException | None) -> str:
-    """Return a short error label that is safe to print in a public report.
+def describe_status(status: int) -> str:
+    """Explain an HTTP error status in words a report reader understands."""
+    if status in (401, 403):
+        return "アクセスを拒否された"
+    if status in (404, 410):
+        return "配信先が見つからない"
+    if status == 429:
+        return "アクセス回数の上限に達した"
+    return "相手側の障害" if status >= 500 else "エラーが返った"
 
-    Only the HTTP status or the exception type is used; messages are left to
-    the log because they can contain URLs or local paths.
+
+def describe_error(exc: BaseException | None) -> str:
+    """Return a plain-language reason for the public report.
+
+    Callers log the exception itself: status codes and messages help only
+    maintainers, and messages can contain URLs or local paths.
     """
     if isinstance(exc, RetryError):
         exc = exc.last_attempt.exception() or exc
     if isinstance(exc, requests.HTTPError) and exc.response is not None:
-        return f"HTTP {exc.response.status_code}"
-    return type(exc).__name__ if exc is not None else "原因不明"
+        return describe_status(exc.response.status_code)
+    if isinstance(exc, (requests.ConnectionError, requests.Timeout, OSError)) and not isinstance(
+        exc, requests.exceptions.InvalidJSONError
+    ):
+        return "接続できなかった"
+    return "データを読み取れなかった"
 
 
 class PriceCollector(ABC):

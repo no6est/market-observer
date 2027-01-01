@@ -160,6 +160,31 @@ def _build_collection_status(config, collected, db) -> list[dict]:
     return statuses
 
 
+def _build_llm_status(config, client) -> dict:
+    """Summarize the Gemini calls of this run for the daily report.
+
+    Call after all text has been generated. Failed calls fall back to fixed
+    templates, which readers cannot tell from generated text.
+
+    Returns:
+        Dict with keys: source, status, ok, detail.
+    """
+    if client is None:
+        missing_key = config.gemini.enabled
+        status = "未設定" if missing_key else "無効"
+        return {"source": "文章の作成(AI)", "status": status, "ok": not missing_key,
+                "detail": "文章は定型文で作成"}
+    failed = client.failures
+    if client.calls == 0:
+        status, detail = "使用なし", "文章にする異常がなかったため"
+    elif not failed:
+        status, detail = "正常", f"{client.calls}件"
+    else:
+        status = "一部失敗" if failed < client.calls else "失敗"
+        detail = f"{client.calls}件中{failed}件を作れず、定型文などで代用"
+    return {"source": "文章の作成(AI)", "status": status, "ok": not failed, "detail": detail}
+
+
 def _report_day_start_utc(report_date: str) -> str:
     """Return JST 00:00 of the report date as a UTC SQLite timestamp.
 
@@ -874,6 +899,7 @@ def run_daily(
         today = date or datetime.now().strftime("%Y-%m-%d")
 
         report_events = enriched_events[: cfg.report.top_n_anomalies]
+        llm_status = _build_llm_status(cfg, gemini_client)
 
         report_md = generate_structural_report(
             events=report_events,
@@ -900,6 +926,7 @@ def run_daily(
             narrative_transitions=narrative_transitions,
             transition_outlook=transition_outlook,
             collection_status=collection_status,
+            llm_status=llm_status,
         )
 
         output_dir = Path(cfg.report.output_dir)
@@ -909,6 +936,8 @@ def run_daily(
 
         console.print(f"[bold green][daily] 構造変化レポート保存: {report_path}")
         incomplete = [f"{s['source']}({s['status']})" for s in collection_status if not s["ok"]]
+        if not llm_status["ok"]:
+            incomplete.append(f"{llm_status['source']}({llm_status['status']})")
         if incomplete:
             console.print(f"[bold yellow][daily] 収集に欠けあり: {', '.join(incomplete)}")
 

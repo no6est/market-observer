@@ -77,7 +77,7 @@ class TestDailyReport:
     def test_total_price_failure_is_visible(self, config, tmp_path) -> None:
         with patch("app.collectors.price.create_price_collector", side_effect=RuntimeError("x")):
             report, output = _run_daily(config, tmp_path)
-        assert "| 価格 | **取得できず** | 0/2銘柄<br>AAA, BBB: RuntimeError、保存済みの価格なし |" in report
+        assert "| 価格 | **取得できず** | 0/2銘柄<br>AAA, BBB: データを読み取れなかった、保存済みの価格なし |" in report
         assert "**注意**" in report
         assert report.index("データ収集状況") < report.index("構造インパクトランキング")
         assert "収集に欠けあり" in output
@@ -95,7 +95,7 @@ class TestPriceGaps:
         with _patch_prices({"AAA": _frame([1.0, 2.0]), "BBB": ValueError("x")}):
             status = _price_status(config)
         assert status["status"] == "一部取得できず"
-        assert "BBB: ValueError" in status["detail"]
+        assert "BBB: データを読み取れなかった" in status["detail"]
         assert "AAA" not in status["detail"]
 
     def test_empty_response_names_stored_date(self, config) -> None:
@@ -122,13 +122,13 @@ class TestCollectorFailures:
         failures: dict[str, str] = {}
         with patch("app.collectors.community.fetch_json", side_effect=_http_error(403)):
             assert collect_reddit(["stocks"], failures=failures) == []
-        assert failures == {"r/stocks": "HTTP 403"}
+        assert failures == {"r/stocks": "アクセスを拒否された"}
 
     def test_hackernews_list_and_item_failures(self) -> None:
         failures: dict[str, str] = {}
         with patch("app.collectors.community.fetch_json", side_effect=_http_error(500)):
             collect_hackernews(failures=failures)
-        assert failures == {"記事一覧": "HTTP 500"}
+        assert failures == {"記事一覧": "相手側の障害"}
 
         failures = {}
         item = {"type": "story", "score": 50, "title": "t", "time": 0}
@@ -138,8 +138,8 @@ class TestCollectorFailures:
         assert failures == {"個別記事": "2件中1件を取得できず"}
 
     @pytest.mark.parametrize("parsed, reason", [
-        ({"status": 404, "bozo": 0, "entries": []}, "HTTP 404"),
-        ({"status": 200, "bozo": 1, "bozo_exception": ValueError("x"), "entries": []}, "ValueError"),
+        ({"status": 404, "bozo": 0, "entries": []}, "配信先が見つからない"),
+        ({"status": 200, "bozo": 1, "bozo_exception": ValueError("x"), "entries": []}, "データを読み取れなかった"),
         ({"status": 200, "bozo": 0, "entries": []}, "応答は正常だが0件"),
     ])
     def test_rss(self, parsed, reason) -> None:
