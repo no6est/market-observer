@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from typing import Any
 
 from app.enrichers.ticker_aliases import TICKER_ALIASES
 from app.enrichers.ticker_aliases import find_related_content as _find_related_content
+from app.llm.guard import citation_numbers
+from app.utils.external_text import clean_text, safe_url
 
 logger = logging.getLogger(__name__)
 
@@ -54,32 +55,30 @@ def _compute_confidence(
     return round(min(base + evidence_bonus + source_diversity, 1.0), 2)
 
 
-def _plain_text(text: str | None, limit: int = 350) -> str:
-    """Strip markup and line breaks from collected text."""
-    return " ".join(re.sub(r"<[^>]+>", " ", text or "").split())[:limit]
-
-
 def _build_sources(
     articles: list[dict[str, Any]], posts: list[dict[str, Any]]
 ) -> list[dict[str, str]]:
-    """List matched content in the order that [n] citations refer to."""
+    """List matched content in the order that [n] citations refer to.
+
+    Filings get their own places so that they do not push out the news.
+    """
+    filings = [a for a in articles if a.get("source") == "SEC"]
+    news = [a for a in articles if a.get("source") != "SEC"]
     return [
         {
             "source": item.get("source", ""),
-            "title": _plain_text(item.get("title")) or "無題",
-            "url": item["url"],
-            "summary": _plain_text(item.get("summary") or item.get("body")),
+            "title": clean_text(item.get("title"), 300) or "無題",
+            "url": safe_url(item["url"]),
+            "summary": clean_text(item.get("summary") or item.get("body"), 350),
         }
-        for item in articles[:5] + posts[:5]
-        if item.get("url")
+        for item in filings[:2] + news[:5] + posts[:5]
+        if safe_url(item.get("url"))
     ]
 
 
 def _cited_sources(text: str, sources: list[dict[str, str]]) -> list[dict[str, str]]:
     """Return the sources that the text refers to as [1] or [1, 2]."""
-    numbers = {
-        int(n) for group in re.findall(r"\[([\d,、\s]+)\]", text) for n in re.findall(r"\d+", group)
-    }
+    numbers = citation_numbers(text)
     return [s for i, s in enumerate(sources, 1) if i in numbers]
 
 

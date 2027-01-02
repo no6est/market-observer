@@ -9,6 +9,8 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
+from app.utils.external_text import publishable
+
 logger = logging.getLogger(__name__)
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -60,7 +62,7 @@ def generate_daily_report(
     )
 
     logger.info("Generated daily report for %s (%d chars)", date, len(rendered))
-    return rendered
+    return publishable(rendered)
 
 
 def generate_structural_report(
@@ -152,7 +154,7 @@ def generate_structural_report(
     )
 
     logger.info("Generated structural report for %s (%d chars)", date, len(rendered))
-    return rendered
+    return publishable(rendered)
 
 
 def generate_weekly_report(
@@ -184,7 +186,7 @@ def generate_weekly_report(
     )
 
     logger.info("Generated weekly report for %s (%d chars)", date, len(rendered))
-    return rendered
+    return publishable(rendered)
 
 
 def generate_monthly_report(
@@ -267,4 +269,4 @@ def generate_monthly_report(
     )
 
     logger.info("Generated monthly report for %s (%d chars)", date, len(rendered))
-    return rendered
+    return publishable(rendered)

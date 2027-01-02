@@ -229,7 +229,7 @@
 ### {{ loop.index }}. {{ h.hypothesis }}
 - **確信度**: {{ "%.0f"|format(h.confidence * 100) if h.confidence is defined else "N/A" }}%
 - **状況**: {{ h.context | default("N/A") }}
-- **社名を含む記事・投稿**（番号は本文の出典。本文にない番号は、動きと無関係の可能性あり）:
+- **社名を含む記事・投稿・開示**（番号は本文の出典。本文にない番号は、動きと無関係の可能性あり）:
 {% for s in h.sources | default([]) %}
   - \[{{ loop.index }}\] [{{ s.title | replace("[", "(") | replace("]", ")") }}]({{ s.url }})（{{ s.source }}）
 {%- endfor %}

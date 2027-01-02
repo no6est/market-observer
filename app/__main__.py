@@ -34,19 +34,20 @@ def _setup_logging(level: str) -> None:
     logging.getLogger("peewee").setLevel(logging.WARNING)
 
 
-def _run_collectors(config):
+def _run_collectors(config, report_date: str | None = None):
     """Run all collectors and return collected data.
 
     ``failures`` maps each source kind to {item: reason} for whatever could
     not be fetched, so the daily report can show it.
     """
     from app.collectors.base import describe_error
+    from app.collectors.filings import collect_filings
     from app.collectors.price import create_price_collector
     from app.collectors.rss import collect_rss
     from app.collectors.community import collect_reddit, collect_hackernews
 
-    failures = {"price": {}, "rss": {}, "reddit": {}, "hackernews": {}}
-    results = {"price_data": [], "articles": [], "posts": [], "failures": failures}
+    failures = {"price": {}, "rss": {}, "filings": {}, "reddit": {}, "hackernews": {}}
+    results = {"price_data": [], "articles": [], "filings": [], "posts": [], "failures": failures}
 
     with console.status("[bold green]価格データ収集中..."):
         try:
@@ -64,6 +65,13 @@ def _run_collectors(config):
         except Exception as exc:
             logger.exception("RSS collection failed")
             failures["rss"]["全体"] = describe_error(exc)
+
+    if config.sec_filings.enabled and report_date:
+        with console.status("[bold green]SEC開示収集中..."):
+            results["filings"] = collect_filings(
+                config.sec_filings.ciks, report_date, config.sec_filings.lookback_days,
+                failures=failures["filings"],
+            )
 
     with console.status("[bold green]Reddit収集中..."):
         try:
@@ -139,8 +147,14 @@ def _build_collection_status(config, collected, db) -> list[dict]:
     sources = [
         ("価格", len(closes), price_detail, _price_gaps(config, collected, db)),
         ("RSS", len(collected["articles"]), f"{len(collected['articles'])}件", failures["rss"]),
-        ("Reddit", len(reddit), f"{len(reddit)}件", failures["reddit"]),
     ]
+    if config.sec_filings.enabled and config.sec_filings.ciks:
+        filings = len(collected["filings"])
+        # No filing in the window is normal, so only failures decide the status.
+        reached = len(config.sec_filings.ciks) - len(failures["filings"])
+        sources.append(("SEC開示", reached, f"{filings}件", failures["filings"]))
+    if config.reddit.subreddits:
+        sources.append(("Reddit", len(reddit), f"{len(reddit)}件", failures["reddit"]))
     if config.hackernews.enabled:
         sources.append(("HackerNews", hn_count, f"{hn_count}件", failures["hackernews"]))
 
@@ -556,7 +570,8 @@ def run_daily(
 
         # Phase 1: Collection
         console.print("[bold cyan][daily] Phase 1/4: データ収集...")
-        collected = _run_collectors(cfg)
+        report_date = date or datetime.now().strftime("%Y-%m-%d")
+        collected = _run_collectors(cfg, report_date)
         db.insert_price_data(collected["price_data"])
         db.insert_articles(collected["articles"])
         db.insert_community_posts(collected["posts"])
@@ -565,7 +580,6 @@ def run_daily(
         # Phase 2: Detection (clear previous anomalies for fresh analysis)
         console.print("[bold cyan][daily] Phase 2/4: 異常検出...")
         db.clear_recent_anomalies(hours=cfg.detection.cooldown_hours)
-        report_date = date or datetime.now().strftime("%Y-%m-%d")
         anomalies = _run_detectors(cfg, db, fresh_since=_report_day_start_utc(report_date))
         for anomaly in anomalies:
             # Gemini summary enhancement
@@ -578,7 +592,9 @@ def run_daily(
 
         # Phase 3: Structural Change Analysis
         console.print("[bold cyan][daily] Phase 3/5: 構造変化分析...")
-        articles = db.get_recent_articles(hours=24)
+        # Filings stay out of the DB: a move often follows days later, and as
+        # articles they would be counted as mentions.
+        articles = db.get_recent_articles(hours=24) + collected["filings"]
         posts = db.get_recent_posts(hours=24)
 
         enriched_events, propagation_list = _enrich_events(

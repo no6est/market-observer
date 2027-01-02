@@ -236,11 +236,12 @@ def compute_verification_summary(
 
         # Days whose follow-up window has not passed yet cannot be judged:
         # with no later data they all looked like "the narrative faded".
-        last_ready = (
-            datetime.strptime(reference_date or max(prediction_dates), "%Y-%m-%d")
-            - timedelta(days=verification_window)
-        ).strftime("%Y-%m-%d")
-        prediction_dates = [d for d in prediction_dates if d <= last_ready]
+        ready = datetime.strptime(
+            reference_date or max(prediction_dates), "%Y-%m-%d"
+        ) - timedelta(days=verification_window)
+        # Exactly ``days`` days, so consecutive weeks neither overlap nor skip.
+        first, last = ((ready - timedelta(days=n)).strftime("%Y-%m-%d") for n in (days - 1, 0))
+        prediction_dates = [d for d in prediction_dates if first <= d <= last]
 
         verdicts: list[dict[str, Any]] = []
         for pred_date in prediction_dates:

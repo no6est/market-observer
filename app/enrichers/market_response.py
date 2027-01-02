@@ -102,7 +102,7 @@ def _classify_sentiment_batch(
         )
 
         try:
-            response = llm_client.generate(prompt, max_tokens=1024)
+            response = llm_client.generate(prompt, max_tokens=1024, publish=False)
             if response:
                 # Parse JSON array from response
                 # Strip markdown code fences if present

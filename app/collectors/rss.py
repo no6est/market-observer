@@ -9,10 +9,14 @@ from typing import Any
 
 import feedparser
 
-from app.collectors.base import describe_error, describe_status
+from app.collectors.base import describe_error
 from app.config import RSSFeed
+from app.utils.external_text import clean_text, safe_url
+from app.utils.http_client import fetch_url
 
 logger = logging.getLogger(__name__)
+
+_MAX_ENTRIES = 200  # per feed; real feeds carry 10-50
 
 
 def _parse_published_date(entry: Any) -> str | None:
@@ -51,9 +55,7 @@ def _extract_summary(entry: Any) -> str | None:
         Summary text or None.
     """
     summary = getattr(entry, "summary", None) or getattr(entry, "description", None)
-    if summary and len(summary) > 1000:
-        summary = summary[:1000]
-    return summary
+    return clean_text(summary, 1000) or None
 
 
 def collect_rss(
@@ -75,13 +77,7 @@ def collect_rss(
     for feed_cfg in feeds:
         try:
             logger.info("Parsing RSS feed: %s (%s)", feed_cfg.name, feed_cfg.url)
-            parsed = feedparser.parse(feed_cfg.url)
-
-            status = parsed.get("status", 200)
-            if status >= 400 and not parsed.entries:
-                logger.warning("Feed %s returned HTTP %d", feed_cfg.name, status)
-                failures[feed_cfg.name] = describe_status(status)
-                continue
+            parsed = feedparser.parse(fetch_url(feed_cfg.url).content)
 
             if parsed.bozo and not parsed.entries:
                 logger.warning(
@@ -93,10 +89,10 @@ def collect_rss(
                 continue
 
             count = 0
-            for entry in parsed.entries:
+            for entry in parsed.entries[:_MAX_ENTRIES]:
                 try:
-                    link = getattr(entry, "link", None)
-                    title = getattr(entry, "title", None)
+                    link = safe_url(getattr(entry, "link", None))
+                    title = clean_text(getattr(entry, "title", None), 300)
 
                     if not link or not title:
                         continue

@@ -74,6 +74,17 @@ def _price_status(config: AppConfig) -> dict:
 
 
 class TestDailyReport:
+    def test_filings_reach_the_hypotheses_but_not_the_db(self, config, tmp_path) -> None:
+        config.sec_filings.ciks = {"AAA": 1}
+        filing = {"source": "SEC", "url": "https://www.sec.gov/1", "title": "AAA", "summary": None}
+        with _patch_prices({"AAA": _frame([1.0, 2.0]), "BBB": _frame([1.0, 2.0])}), \
+                patch("app.collectors.filings.collect_filings", return_value=[filing]), \
+                patch("app.enrichers.hypothesis.generate_hypotheses", return_value=[]) as generate:
+            report, _ = _run_daily(config, tmp_path)
+        assert generate.call_args.args[1] == [filing]
+        assert "| SEC開示 | 正常 | 1件 |" in report
+        assert Database(config.database_path).get_recent_articles(hours=24) == []
+
     def test_total_price_failure_is_visible(self, config, tmp_path) -> None:
         with patch("app.collectors.price.create_price_collector", side_effect=RuntimeError("x")):
             report, output = _run_daily(config, tmp_path)
@@ -138,13 +149,19 @@ class TestCollectorFailures:
         assert failures == {"個別記事": "2件中1件を取得できず"}
 
     @pytest.mark.parametrize("parsed, reason", [
-        ({"status": 404, "bozo": 0, "entries": []}, "配信先が見つからない"),
-        ({"status": 200, "bozo": 1, "bozo_exception": ValueError("x"), "entries": []}, "データを読み取れなかった"),
-        ({"status": 200, "bozo": 0, "entries": []}, "応答は正常だが0件"),
+        ({"bozo": 1, "bozo_exception": ValueError("x"), "entries": []}, "データを読み取れなかった"),
+        ({"bozo": 0, "entries": []}, "応答は正常だが0件"),
     ])
     def test_rss(self, parsed, reason) -> None:
         failures: dict[str, str] = {}
-        with patch("app.collectors.rss.feedparser.parse",
-                   return_value=feedparser.FeedParserDict(parsed)):
+        with patch("app.collectors.rss.fetch_url"), \
+                patch("app.collectors.rss.feedparser.parse",
+                      return_value=feedparser.FeedParserDict(parsed)):
             assert collect_rss([RSSFeed(name="F", url="http://x")], failures=failures) == []
         assert failures == {"F": reason}
+
+    def test_rss_http_error(self) -> None:
+        failures: dict[str, str] = {}
+        with patch("app.collectors.rss.fetch_url", side_effect=_http_error(404)):
+            collect_rss([RSSFeed(name="F", url="http://x")], failures=failures)
+        assert failures == {"F": "配信先が見つからない"}

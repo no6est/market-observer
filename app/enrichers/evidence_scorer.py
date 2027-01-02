@@ -14,10 +14,11 @@ from urllib.parse import urlsplit
 logger = logging.getLogger(__name__)
 
 # --- Source tier classification ---
-# Tier1: Major wire services, financial press, regulatory bodies
+# Tier1: Major wire services, financial press. SEC filings are not coverage: a
+# routine filing near a move must not look like the press reported on it.
 _TIER1_DOMAINS = frozenset({
     "reuters.com", "bloomberg.com", "wsj.com", "nytimes.com", "ft.com",
-    "apnews.com", "bbc.com", "bbc.co.uk", "cnbc.com", "sec.gov",
+    "apnews.com", "bbc.com", "bbc.co.uk", "cnbc.com",
 })
 
 # Tier2: Reputable specialized / tech media
@@ -122,6 +123,8 @@ def _compute_official_evidence(
     posts: list[dict[str, Any]],
 ) -> float:
     """Score based on presence of official announcements."""
+    filings = [a for a in articles if a.get("source") == "SEC"]
+    articles = [a for a in articles if a.get("source") != "SEC"]
     all_texts = []
     for a in articles:
         all_texts.append((a.get("title") or "").lower())
@@ -129,7 +132,8 @@ def _compute_official_evidence(
     for p in posts:
         all_texts.append((p.get("title") or "").lower())
 
-    official_hits = 0
+    # Several filings usually belong to one announcement, so they count once.
+    official_hits = 1 if filings else 0
     for text in all_texts:
         if _OFFICIAL_PATTERN.search(text):
             official_hits += 1

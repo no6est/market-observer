@@ -21,7 +21,7 @@ ET = ZoneInfo("America/New_York")
     ("TechCrunch", "https://techcrunch.com/2026/10/05/after-microsoft", 2),
     ("hackernews", "https://blogs.microsoft.com/x", 0),
     ("hackernews", "https://www.ft.com/content/1", 1),
-    ("hackernews", "https://www.sec.gov/news", 1),
+    ("SEC", "https://www.sec.gov/news", 0),
     ("hackernews", "https://reuters.com.example.net/a", 0),
     ("hackernews", "https://example.net/?u=reuters.com", 0),
     ("CNBC", "https://www.cnbc.com/1", 1),
@@ -88,8 +88,8 @@ def test_confidence_counts_cited_sources_only() -> None:
 def test_recent_predictions_wait_for_their_window(tmp_path) -> None:
     db = Database(str(tmp_path / "t.db"))
     today = datetime.utcnow()
-    days = [(today - timedelta(days=n)).strftime("%Y-%m-%d") for n in (4, 3, 2, 1, 0)]
+    days = [(today - timedelta(days=n)).strftime("%Y-%m-%d") for n in range(10, -1, -1)]
     for day in days:
         save_prediction_log(db=db, date=day, narrative_index={}, overheat_alert={"x": 1}, top_events=[])
     summary = compute_verification_summary(db)
-    assert [v["prediction_date"] for v in summary["verdicts"]] == days[:2]
+    assert [v["prediction_date"] for v in summary["verdicts"]] == days[1:8]

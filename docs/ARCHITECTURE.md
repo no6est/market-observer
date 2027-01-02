@@ -421,6 +421,8 @@ HackerNews (top 100)   ──→ community_posts
 
 一部の収集に失敗しても処理は続ける。取得できなかった銘柄・情報源と理由は `_build_collection_status` でまとめ、日次レポート冒頭の「データ収集状況」に出す。公開レポートなので、理由は平易な言葉で書き、例外メッセージ、種類、HTTP の番号は実行ログだけに残す。
 
+外部の文章の扱いと安全対策は [SECURITY.md](SECURITY.md) を参照。
+
 ### Phase 2: 検出
 
 ```

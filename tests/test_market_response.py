@@ -231,6 +231,17 @@ class TestWatchTickerFollowup:
         assert result["available"] is True
         assert any(f["outcome"] == "仮説強化" for f in result["followups"])
 
+    def test_no_evidence_is_not_called_strengthened(self) -> None:
+        """A 20% fall with a lower SPP used to default to 仮説強化."""
+        prev = [{"ticker": "NVDA", "date": "2026-01-05", "spp": 0.4}]
+        curr = [{"ticker": "NVDA", "date": "2026-02-05", "spp": 0.35}]
+        db = self._make_followup_db(
+            prev_enriched=prev, curr_enriched=curr,
+            price_ranges={"NVDA": _make_price_data("NVDA", 100.0, [-20.0])},
+        )
+        result = compute_watch_ticker_followup(db, days=30, reference_date="2026-02-15")
+        assert [f["outcome"] for f in result["followups"]] == ["判定できず"]
+
     def test_convergence(self) -> None:
         """SPP decrease + narrative share decrease + small price → 収束."""
         prev = [

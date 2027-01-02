@@ -36,6 +36,12 @@ class HackerNewsConfig(BaseModel):
     limit: int = 100
 
 
+class SecFilingsConfig(BaseModel):
+    enabled: bool = True
+    lookback_days: int = 4
+    ciks: dict[str, int] = Field(default_factory=dict)
+
+
 class RSSFeed(BaseModel):
     name: str
     url: str
@@ -123,6 +129,7 @@ class AppConfig(BaseModel):
     rss_feeds: list[RSSFeed] = Field(default_factory=list)
     reddit: RedditConfig = Field(default_factory=RedditConfig)
     hackernews: HackerNewsConfig = Field(default_factory=HackerNewsConfig)
+    sec_filings: SecFilingsConfig = Field(default_factory=SecFilingsConfig)
     detection: DetectionConfig = Field(default_factory=DetectionConfig)
     report: ReportConfig = Field(default_factory=ReportConfig)
     sector_map: dict[str, list[str]] = Field(default_factory=dict)
