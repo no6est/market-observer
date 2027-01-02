@@ -8,6 +8,7 @@ title: Report Index
 
 ## 2027-01-02
 - [Structural](2027-01-02_structural.md)
+- [Weekly](2027-01-02_weekly.md)
 
 ## 2027-01-01
 - [Monthly](2027-01-01_monthly.md)
