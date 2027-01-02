@@ -606,7 +606,7 @@ def run_daily(
         from app.enrichers.echo_chamber import detect_echo_chamber, apply_echo_correction
 
         hypotheses = generate_hypotheses(
-            anomalies, articles, posts, gemini_client=gemini_client
+            anomalies, articles, posts, gemini_client=gemini_client, db=db
         )
         causal_chains = build_causal_chains(enriched_events)
         structural_themes = abstract_structural_themes(enriched_events, db)
