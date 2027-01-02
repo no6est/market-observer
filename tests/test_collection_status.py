@@ -20,8 +20,8 @@ from app.database import Database
 
 
 def _frame(closes: list[float | None]) -> pd.DataFrame:
-    """Daily bars ending today, so stored rows stay inside DB query windows."""
-    end = pd.Timestamp.now(tz="America/New_York").normalize()
+    """Daily bars ending yesterday: finished, and inside DB query windows."""
+    end = pd.Timestamp.now(tz="America/New_York").normalize() - pd.Timedelta(days=1)
     idx = pd.date_range(end=end, periods=len(closes), freq="D")
     return pd.DataFrame(
         {"Open": closes, "High": closes, "Low": closes, "Close": closes, "Volume": 1000},

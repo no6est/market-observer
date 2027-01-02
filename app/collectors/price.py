@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
+from datetime import datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yfinance as yf
 
@@ -14,6 +17,50 @@ logger = logging.getLogger(__name__)
 # Period re-fetched when a split falls inside the regular window, so bars
 # stored before the split are overwritten with split-adjusted values.
 SPLIT_REFETCH_PERIOD = "2y"
+
+
+_MARKET_TZ = ZoneInfo("America/New_York")
+_CLOSE = time(16, 0)
+# Yahoo keeps adjusting the closing print for a few minutes.
+_SETTLE = timedelta(minutes=15)
+
+
+def _session_finished(day: Any, now: datetime) -> bool:
+    """Return True once the US regular session of the given date is over."""
+    return now >= datetime.combine(day, _CLOSE, _MARKET_TZ) + _SETTLE
+
+
+def _fix_latest_bar(rows: list[dict[str, Any]], meta: Any, now: datetime) -> list[dict[str, Any]]:
+    """Keep only final daily bars, completing the newest one when possible.
+
+    A bar fetched during trading is dropped: it would be stored as "already
+    reported" and the real close never checked. In the hours after midnight
+    UTC Yahoo often returns the newest bar without a close although the quote
+    in the same response has it, which used to delay the close by a day.
+    """
+    rows = [
+        r for r in rows
+        if _session_finished(datetime.fromisoformat(r["timestamp"]).date(), now)
+    ]
+    if not isinstance(meta, Mapping):
+        return rows
+    try:
+        quoted_at = meta["regularMarketTime"]
+        if isinstance(quoted_at, (int, float)):
+            quoted_at = datetime.fromtimestamp(quoted_at, _MARKET_TZ)
+        quoted_at = quoted_at.astimezone(_MARKET_TZ)
+        price, volume = float(meta["regularMarketPrice"]), meta.get("regularMarketVolume")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return rows
+    # A quote from before the close is not a closing price.
+    if quoted_at.time() < _CLOSE or not _session_finished(quoted_at.date(), now) or not price > 0:
+        return rows
+    for row in rows:
+        if row["timestamp"][:10] == quoted_at.date().isoformat() and row["close"] is None:
+            row["close"] = round(price, 4)
+            row["volume"] = row["volume"] or (int(volume) if volume else None)
+            logger.info("Completed the %s close of %s from the quote", row["timestamp"][:10], row["ticker"])
+    return rows
 
 
 def _has_split(df: Any) -> bool:
@@ -69,9 +116,10 @@ class YFinancePriceCollector(PriceCollector):
                     )
                     df = tk.history(period=SPLIT_REFETCH_PERIOD)
 
+                bars = []
                 for ts, row in df.iterrows():
                     # NaN-safe: NaN != NaN, so x == x is False for NaN
-                    rows.append({
+                    bars.append({
                         "ticker": ticker,
                         "timestamp": ts.isoformat(),
                         "open": round(float(row["Open"]), 4) if row["Open"] == row["Open"] else None,
@@ -81,7 +129,10 @@ class YFinancePriceCollector(PriceCollector):
                         "volume": int(row["Volume"]) if row["Volume"] == row["Volume"] else None,
                     })
 
-                logger.info("Collected %d price rows for %s", len(df), ticker)
+                bars = _fix_latest_bar(bars, tk.history_metadata, datetime.now(_MARKET_TZ))
+                rows.extend(bars)
+
+                logger.info("Collected %d price rows for %s", len(bars), ticker)
 
             except Exception as exc:
                 logger.exception("Failed to collect price data for %s", ticker)

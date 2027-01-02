@@ -34,19 +34,21 @@ _DEFAULT_TEMPLATE = (
 
 def _compute_confidence(
     anomaly: dict[str, Any],
-    matched_articles: list[dict[str, Any]],
-    matched_posts: list[dict[str, Any]],
+    cited: list[dict[str, str]],
 ) -> float:
-    """Estimate confidence based on anomaly score and corroborating evidence."""
+    """Estimate confidence from the anomaly score and the cited sources.
+
+    Content that only mentions the company does not count: a prank story about
+    Google Maps used to raise the confidence of a GOOGL hypothesis to 100%.
+    """
     base = anomaly.get("score", 0.0) * 0.5
 
     # More corroborating evidence increases confidence
-    evidence_count = len(matched_articles) + len(matched_posts)
-    evidence_bonus = min(evidence_count * 0.1, 0.4)
+    evidence_bonus = min(len(cited) * 0.1, 0.4)
 
     # Multiple source types boost confidence
     source_diversity = 0.0
-    if matched_articles and matched_posts:
+    if len({s["source"] for s in cited}) > 1:
         source_diversity = 0.1
 
     return round(min(base + evidence_bonus + source_diversity, 1.0), 2)
@@ -71,6 +73,14 @@ def _build_sources(
         for item in articles[:5] + posts[:5]
         if item.get("url")
     ]
+
+
+def _cited_sources(text: str, sources: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Return the sources that the text refers to as [1] or [1, 2]."""
+    numbers = {
+        int(n) for group in re.findall(r"\[([\d,、\s]+)\]", text) for n in re.findall(r"\d+", group)
+    }
+    return [s for i, s in enumerate(sources, 1) if i in numbers]
 
 
 def generate_hypotheses(
@@ -157,7 +167,7 @@ def generate_hypotheses(
             except Exception:
                 logger.warning("Gemini enhancement failed for %s, using template", ticker)
 
-        confidence = _compute_confidence(anomaly, matched_articles, matched_posts)
+        confidence = _compute_confidence(anomaly, _cited_sources(hypothesis_text, sources))
 
         # Generate counterpoints in Japanese
         counterpoints: list[str] = []

@@ -196,6 +196,8 @@ def verify_past_predictions(
 def compute_verification_summary(
     db: Any,
     days: int = 7,
+    reference_date: str | None = None,
+    verification_window: int = 3,
 ) -> dict[str, Any]:
     """Compute precision/recall summary over recent prediction logs.
 
@@ -206,6 +208,8 @@ def compute_verification_summary(
     Args:
         db: Database instance.
         days: Number of days of prediction history to summarize.
+        reference_date: Last day with data (default: the newest prediction).
+        verification_window: Days that must have passed before judging.
 
     Returns:
         Dict with total_predictions, TP/FP/TN/FN counts,
@@ -224,15 +228,23 @@ def compute_verification_summary(
 
     try:
         # Load prediction logs for the period
-        prediction_dates = _load_prediction_dates(db, days)
+        prediction_dates = _load_prediction_dates(db, days + verification_window)
 
         if not prediction_dates:
             logger.info("No prediction logs found for the last %d days", days)
             return summary
 
+        # Days whose follow-up window has not passed yet cannot be judged:
+        # with no later data they all looked like "the narrative faded".
+        last_ready = (
+            datetime.strptime(reference_date or max(prediction_dates), "%Y-%m-%d")
+            - timedelta(days=verification_window)
+        ).strftime("%Y-%m-%d")
+        prediction_dates = [d for d in prediction_dates if d <= last_ready]
+
         verdicts: list[dict[str, Any]] = []
         for pred_date in prediction_dates:
-            v = verify_past_predictions(db, pred_date)
+            v = verify_past_predictions(db, pred_date, verification_window)
             verdicts.append(v)
 
         summary["total_predictions"] = len(verdicts)
@@ -467,7 +479,7 @@ def _check_tier1_followup(
     and checks if any match Tier1 source domains and mention
     the top tickers.
     """
-    from app.enrichers.evidence_scorer import _TIER1_DOMAINS
+    from app.enrichers.evidence_scorer import is_tier1
 
     if not top_tickers:
         return False
@@ -488,16 +500,10 @@ def _check_tier1_followup(
         ticker_lower = {t.lower() for t in top_tickers if t}
 
         for article in rows:
-            source = (article["source"] or "").lower()
-            url = (article["url"] or "").lower()
             title = (article["title"] or "").lower()
 
             # Check if source is Tier1
-            is_tier1 = any(
-                domain in source or domain in url
-                for domain in _TIER1_DOMAINS
-            )
-            if not is_tier1:
+            if not is_tier1(dict(article)):
                 continue
 
             # Check if article mentions any top ticker
