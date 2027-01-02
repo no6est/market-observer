@@ -33,6 +33,8 @@ class GeminiClient:
         self.api_key = api_key
         self.model = model
         self._url = f"{_API_BASE}/{model}:generateContent"
+        self.calls = 0
+        self.failures = 0
 
     def _build_payload(self, prompt: str, max_tokens: int) -> dict[str, Any]:
         """Build the generateContent request body.
@@ -86,17 +88,23 @@ class GeminiClient:
         Returns None on failure or truncated output (non-critical path).
         """
         payload = self._build_payload(prompt, max_tokens)
+        self.calls += 1
         try:
             resp = requests.post(
                 self._url,
-                params={"key": self.api_key},
+                # A header keeps the key out of URLs in error messages and logs.
+                headers={"x-goog-api-key": self.api_key},
                 json=payload,
                 timeout=30,
             )
             resp.raise_for_status()
-            return self._extract_text(resp.json())
+            text = self._extract_text(resp.json())
+            if text is None:
+                self.failures += 1
+            return text
         except Exception:
             logger.exception("Gemini API call failed")
+            self.failures += 1
             return None
 
     def summarize_anomaly_ja(self, anomaly: dict[str, Any]) -> str | None:

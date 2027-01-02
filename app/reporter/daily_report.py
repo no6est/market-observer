@@ -88,6 +88,7 @@ def generate_structural_report(
     narrative_transitions: list[dict[str, Any]] | None = None,
     transition_outlook: dict[str, Any] | None = None,
     collection_status: list[dict[str, Any]] | None = None,
+    llm_status: dict[str, Any] | None = None,
 ) -> str:
     """Generate a structural change observation report.
 
@@ -106,6 +107,8 @@ def generate_structural_report(
         early_drift_candidates: Early drift detection results (optional).
         collection_status: Per-source collection results with keys: source,
             status, ok, detail (optional).
+        llm_status: Result of the Gemini calls with the same keys; shown in
+            the collection status table (optional).
 
     Returns:
         Rendered Markdown string.
@@ -144,6 +147,7 @@ def generate_structural_report(
         narrative_transitions=narrative_transitions or [],
         transition_outlook=transition_outlook,
         collection_status=collection_status or [],
+        llm_status=llm_status,
         generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     )
 
